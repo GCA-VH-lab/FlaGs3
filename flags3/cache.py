@@ -1,6 +1,7 @@
 import time
 from pathlib import Path
 
+from flags3 import blastcache, home
 from flags3.run import RunError
 from flags3.stages.fetch import GenomeCache
 
@@ -54,8 +55,34 @@ class CacheReport:
 		return stale
 
 
+class SearchReport:
+	def __init__(self, directory: Path):
+		self.directory = Path(directory)
+		self.entries = [CacheEntry(path.name, {"hits": path}) for path in blastcache.entries(self.directory)]
+		self.now = time.time()
+
+	def summary(self) -> str:
+		if not self.entries:
+			return "{}: no BlastP searches".format(self.directory)
+		return "{}: {}, {}".format(self.directory, _searches(len(self.entries)), _human(sum(e.size for e in self.entries)))
+
+	def prune(self, days: int, dry_run: bool = False) -> list[CacheEntry]:
+		stale = [e for e in self.entries if e.age_days(self.now) > days]
+		if not dry_run:
+			for entry in stale:
+				entry.remove()
+			for folder in sorted(self.directory.glob("*/*"), reverse=True) + sorted(self.directory.glob("*"), reverse=True):
+				if folder.is_dir() and not any(folder.iterdir()):
+					folder.rmdir()
+		return stale
+
+
 def _count(n: int) -> str:
 	return "{} genome{}".format(n, "" if n == 1 else "s")
+
+
+def _searches(n: int) -> str:
+	return "{} BlastP search{}".format(n, "" if n == 1 else "es")
 
 
 def _human(size: int) -> str:
@@ -73,6 +100,9 @@ def main(args) -> int:
 	except FileNotFoundError as error:
 		raise RunError(str(error))
 	print(report.summary())
+	searches = SearchReport(home.BLAST_CACHE) if Path(args.directory) == home.GENOMES else None
+	if searches:
+		print(searches.summary())
 	if args.prune is None:
 		return 0
 	stale = report.prune(args.prune, args.dry_run)
@@ -80,4 +110,7 @@ def main(args) -> int:
 	for entry in stale:
 		print("{} {} ({}, last used {:.0f} days ago)".format(verb, entry.base, _human(entry.size), entry.age_days(report.now)))
 	print("{} {}, {}, unused for more than {} days".format(verb, _count(len(stale)), _human(sum(e.size for e in stale)), args.prune))
+	if searches:
+		old = searches.prune(args.prune, args.dry_run)
+		print("{} {}, unused for more than {} days".format(verb, _searches(len(old)), args.prune))
 	return 0

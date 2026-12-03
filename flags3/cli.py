@@ -33,7 +33,7 @@ RUN_OPTIONS = (
 	(("-gd", "--genomes"), dict(metavar="DIR", default=str(home.GENOMES), help="Genome cache: looked in first, downloaded into, never emptied. Default = genomes/ under the FlaGs3 home (~/.flags3 or $FLAGS3_HOME)")),
 	(("--offline",), dict(action="store_true", help="Resolve queries only against the genome directory; no NCBI, ENA or MGnify access")),
 	(("-lf", "--local_first"), dict(action="store_true", help="Look bare queries up in the genome directory's protein files before asking IPG, so your own assemblies and NCBI queries can share one list")),
-	(("--no_cache",), dict(action="store_true", help="Neither read nor fill the genome cache: genomes are downloaded into <run>/genomes/ and live with the run")),
+	(("--no_cache",), dict(action="store_true", help="Neither read nor fill the caches: genomes are downloaded into <run>/genomes/ and live with the run, and a local BlastP search is always run")),
 	(("-cm", "--cluster_method"), dict(default="jackhmmer", metavar="NAME", help="Row of the tools table that finds homologous flanking proteins. Default = jackhmmer")),
 	(("-n", "--iterations"), dict(type=int, help="jackhmmer/nhmmer iterations for this run, overriding the tools table")),
 	(("-ce", "--cluster_evalue"), dict(type=float, help="Inclusion E-value for clustering hits, overriding the tools table (jackhmmer, nhmmer, mmseqs)")),
@@ -104,7 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
 	install.add_argument("--all", action="store_true", help="Every downloadable component")
 	install.add_argument("--update", action="store_true", help="Refresh databases and environments of installed components")
 	install.add_argument("--force", action="store_true", help="Reinstall a component even if it is already installed")
-	cache = sub.add_parser("cache", help="Show the genome cache; with --prune, delete genomes not used for that many days")
+	cache = sub.add_parser("cache", help="Show the genome cache and the cache of local BlastP searches; with --prune, delete what was not used for that many days")
 	cache.add_argument("directory", nargs="?", default=str(home.GENOMES), metavar="DIR", help="Cache directory. Default = the -gd default")
 	cache.add_argument("--prune", type=int, metavar="DAYS", help="Delete every genome whose files were last used more than DAYS days ago")
 	cache.add_argument("--dry-run", action="store_true", help="With --prune, list what would be deleted and delete nothing")

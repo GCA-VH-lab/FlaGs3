@@ -1123,3 +1123,43 @@ help, the legend title in `STAGE_TITLES` and the documents. The config key,
 the stage name, the run folder, the layer name in the figure table and the
 tools-table row are all still `synteny`, so runs made by 3.8.0 and 3.9.0,
 figure tables written for them and installed tools tables need no change.
+
+### The cache of local BlastP searches
+
+A local search of a large database is the slowest thing FlaGs3 does (minutes
+for `refseq_protein`, which is read from disk in full for every search), and
+on a shared service most searches repeat a few sequences. `blastcache.py`
+therefore keeps the hits of every local search under `home.BLAST_CACHE`
+(`<home>/blast_cache`), as `<database>/<stamp>/<key>.tsv`.
+
+`<database>` is a hash of the database's absolute path. `<stamp>` is a hash
+of the name, size and modification time of its `.pal` and `.pin` files, the
+small index files every volume has; it is the database's identity, so an
+update, which rewrites them, starts a new folder, and the first entry written
+there removes the folders of earlier stamps of the same database ("cleanup on
+update" without a separate command). A database named without a directory, to
+be found through the user's own `BLASTDB`, has no files FlaGs3 can see and is
+not cached. `<key>` is a hash of the query sequence and of everything that
+changes the hits and is not the database: the tool row's command (so another
+`-task` or matrix is another entry), the E-value and the excluded ids. The
+thread count is not part of it. The sequence itself is not stored, only its
+hash as the file name, and the file holds the hits.
+
+The number of hits is not in the key but in the file's first line. An entry
+answers a request for as many subjects or fewer, by keeping the rows of the
+first N subjects; a request for more is a miss and replaces the entry. BLAST
+applies `-max_target_seqs` early, so the first N of a deeper search are at
+least as good as a search limited to N. This is what lets the web service,
+which gives each of several starting proteins a share of a fixed total, reuse
+one entry whatever the share.
+
+`LocalBlast` consults the cache per sequence in both entry points: `search`,
+and `search_batch`, which then puts only the missing sequences into the one
+`blastp` call and fills the rest from the cache. Entries are written to a
+temporary name and renamed, so two runs storing the same search cannot leave
+half a file. A hit sets the access time and leaves the modification time, as
+for genomes, and `flags3 cache --prune DAYS` applies the same unused-for rule
+to both caches when it is run on the default genome directory; given another
+directory it handles genomes only, since the search cache has one place.
+`--no_cache` passes no cache to `LocalBlast`. Remote searches are not cached:
+NCBI's databases change without a stamp FlaGs3 could read.

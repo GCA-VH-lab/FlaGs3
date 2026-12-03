@@ -4,7 +4,7 @@ from typing import ClassVar
 
 from Bio import Entrez
 
-from flags3 import blast, ncbi
+from flags3 import blast, home, ncbi
 from flags3.inputs import InputList
 from flags3.log import note
 from flags3.schema import Row
@@ -102,6 +102,6 @@ class Blast(Stage):
 		if mode == "local":
 			tools = Tools.load(config.tools_table())
 			return blast.LocalBlast(tools["blastp"], database, evalue, hits, config.workers(), out / "raw",
-				blast.parse_taxids(config.text("blast_exclude")))
+				blast.parse_taxids(config.text("blast_exclude")), None if config.flag("no_cache") else home.BLAST_CACHE)
 		return blast.RemoteBlast(database, evalue, hits, config.text("user_email"),
 			config.number("blast_wait", 60) * 60, report=lambda m: print(">> " + m, flush=True))

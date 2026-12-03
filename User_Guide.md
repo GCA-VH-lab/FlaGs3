@@ -146,7 +146,8 @@ later run. Nothing is ever deleted from it. Three flags change that:
 -gd DIR       use this directory instead: looked in first, downloaded into
 --offline     use the directory only; never contact NCBI, ENA or MGnify
 -lf           look bare queries up in the directory before asking NCBI
---no_cache    leave the cache alone: download into <run>/genomes/ instead
+--no_cache    leave the caches alone: download into <run>/genomes/ instead,
+              and always run a local BlastP search
 ```
 
 `-gd` is how you point a run at genomes you already have — a colleague's
@@ -173,7 +174,9 @@ deletes every genome no run has used for 30 days, `--dry-run` first lists
 what that would be. A genome counts as used every time a run takes it from
 the cache, so what you work on regularly stays and what you fetched once
 goes. Give the directory as an argument when it is not the default
-(`flags3 cache /shared/genomes --prune 90`).
+(`flags3 cache /shared/genomes --prune 90`). On the default directory the
+same command also shows the stored local BlastP searches (section 3) and
+prunes them by the same rule.
 
 ## 3. The input list
 
@@ -251,6 +254,17 @@ MKVLLAKQRTV...	BLAST
 Several starting points are searched together against a local database, in
 one `blastp` call that reads the database once; at NCBI each is its own
 job, one after another.
+
+The hits of a search against a local database are kept in
+`~/.flags3/blast_cache`, so the same protein searched again with the same
+settings is answered at once, in any run. An entry is used when the
+database, the E-value, the excluded ids and the `blastp` command of the
+tools table are the same and it was searched for at least as many hits as
+are asked for now; a larger `-bh` searches again and replaces it. Only the
+hits are stored, under a name derived from the sequence, not the sequence
+itself. When the database's files change (an update), its stored searches
+are dropped. `--no_cache` searches regardless, and `flags3 cache` lists and
+prunes the stored searches together with the genomes (section 2).
 
 The hits go to `blast/hits.tsv` with E-values and descriptions, and
 `blast/accessions.txt` is a ready input list for repeating the run without

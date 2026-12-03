@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.11.0
+
+- The hits of a local BlastP search (`-bm local`) are kept in
+  `~/.flags3/blast_cache`, and the same protein searched again with the
+  same database and settings is answered from there instead of searching.
+  Entries are dropped when the database's files change, `--no_cache` always
+  searches, and `flags3 cache` shows the stored searches and prunes those
+  unused for the given number of days together with the genomes.
+
 ## 3.10.1
 
 - `-bx` did not exclude anything above species level from a local BlastP

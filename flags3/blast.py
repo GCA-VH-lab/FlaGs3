@@ -11,7 +11,8 @@ from urllib.request import Request, urlopen
 
 from Bio import Entrez, SeqIO
 
-from flags3.log import debug, record_command
+from flags3.blastcache import BlastCache
+from flags3.log import debug, note, record_command
 from flags3.tools import Tool, brief
 
 ACCESSION = re.compile(r"^[ANYXW]P_\d+(\.\d+)?$", re.I)
@@ -185,7 +186,7 @@ class RemoteBlast:
 
 class LocalBlast:
 	def __init__(self, tool: Tool, database: str, evalue: float, max_hits: int, threads: int, work: Path,
-			exclude: Optional[list[str]] = None):
+			exclude: Optional[list[str]] = None, cache_root: Optional[Path] = None):
 		self.tool = tool
 		self.database = DB_ALIASES["local"].get(database, database)
 		self.evalue = evalue
@@ -193,21 +194,49 @@ class LocalBlast:
 		self.threads = threads
 		self.work = work
 		self.exclude = exclude or []
+		self.cache = None
+		if cache_root is not None:
+			self.cache = BlastCache(cache_root, self.database, [tool.command, repr(float(evalue)), ",".join(sorted(self.exclude))])
 
 	@property
 	def batched(self) -> bool:
 		return QUERY_COLUMN in self.tool.command
 
 	def search(self, fasta: str) -> list[BlastHit]:
-		return [hit for _, hit in self._run(fasta)]
+		sequence = "".join(line.strip() for line in fasta.splitlines() if not line.startswith(">"))
+		stored = self._stored(sequence)
+		if stored is not None:
+			note("BlastP: these hits come from the cache of earlier searches")
+			return stored
+		hits = [hit for _, hit in self._run(fasta)]
+		self._store(sequence, hits)
+		return hits
 
 	def search_batch(self, sequences: list[str]) -> list[list[BlastHit]]:
-		names = ["q{}".format(i + 1) for i in range(len(sequences))]
-		found: dict[str, list[BlastHit]] = {name: [] for name in names}
-		for name, hit in self._run("".join(">{}\n{}\n".format(n, s) for n, s in zip(names, sequences))):
-			if name in found:
-				found[name].append(hit)
-		return [found[name] for name in names]
+		results = [self._stored(sequence) for sequence in sequences]
+		missing = [i for i, hits in enumerate(results) if hits is None]
+		if len(missing) < len(sequences):
+			note("BlastP: hits for {} of {} queries come from the cache of earlier searches".format(
+				len(sequences) - len(missing), len(sequences)))
+		if not missing:
+			return results
+		names = {"q{}".format(n + 1): i for n, i in enumerate(missing)}
+		for i in missing:
+			results[i] = []
+		for name, hit in self._run("".join(">{}\n{}\n".format(name, sequences[i]) for name, i in names.items())):
+			if name in names:
+				results[names[name]].append(hit)
+		for i in missing:
+			self._store(sequences[i], results[i])
+		return results
+
+	def _stored(self, sequence: str) -> Optional[list[BlastHit]]:
+		rows = self.cache.get(sequence, self.max_hits) if self.cache else None
+		return None if rows is None else [BlastHit(*row) for row in rows]
+
+	def _store(self, sequence: str, hits: list[BlastHit]) -> None:
+		if self.cache:
+			self.cache.put(sequence, self.max_hits, [(h.accession, h.evalue, h.bitscore, h.description) for h in hits])
 
 	def _environment(self) -> dict:
 		env = self.tool.environment() or dict(os.environ)

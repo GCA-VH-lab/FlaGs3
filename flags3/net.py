@@ -11,7 +11,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from flags3 import VERSION
+from flags3 import VERSION, slots
 from flags3.log import debug
 
 USER_AGENT = "flags3/" + VERSION
@@ -47,7 +47,8 @@ def session(workers: int) -> requests.Session:
 
 class Downloader:
 	def __init__(self, rate: float, workers: int):
-		self.limiter = RateLimiter(rate)
+		shared = slots.Slots.from_environment()
+		self.limiter = slots.SharedRateLimiter(rate, shared.pace_file(type(self).__name__)) if shared else RateLimiter(rate)
 		self.session = session(workers)
 		self.failures: dict[str, str] = {}
 

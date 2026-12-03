@@ -409,6 +409,47 @@ Subfamilies are drawn as lighter shades of the family colour and listed in
 flags3 run -i list.txt -u you@example.org -g 4 -sr 20000 -cr -t -to -d -ss -gn -df -pdf -o myrun -nt
 ```
 
+### Several runs on one machine: slots
+
+By default every run uses all the cores it is given, which is right for one
+run at a time and wrong for a server where runs start whenever users submit
+them. Setting the environment variable `FLAGS3_SLOTS` to a directory makes
+all runs that share it take turns by kind of work:
+
+```
+export FLAGS3_SLOTS=/var/lib/flags3/slots
+```
+
+| kind | stages | default |
+|---|---|---|
+| heavy | local BlastP, geNomad, Sismis, DefenseFinder and PADLOC, IQ-TREE, local DeepTMHMM and SignalP | 1 at a time, 6 cores |
+| light | extraction, clustering, the tree, domains, nucleotide similarity, PlasmidFinder, report, figures | 2 at a time, 1 core each |
+| network | genome retrieval | 3 at a time |
+| none | remote BlastP, DeepTMHMM and SignalP on the BioLib servers | not limited |
+
+A stage waits until a slot of its kind is free, says so (`>> blast: waiting
+for a free heavy slot`), and then runs with that slot's cores, or with `-c`
+if that is smaller. A light stage also takes the heavy slot when both light
+slots are busy and the heavy one is idle, so a machine doing only light work
+is not left with idle cores, and a heavy stage that arrives waits only for
+that one light stage. With the defaults at most 8 cores are in use. There is
+no order among the waiting: whichever stage looks first after a slot is
+freed gets it.
+
+To change the numbers, put a `slots.tsv` in that directory, one line per
+kind with the number of slots and the cores of each, separated by tabs:
+
+```
+heavy	1	12
+light	4	1
+network	3	0
+```
+
+Requests to NCBI, ENA and MGnify are paced across all runs that share the
+directory, so several runs together stay within the request rate one run
+would keep. The waiting time of every stage is in its `status.tsv`
+(`waited`, in seconds). Without `FLAGS3_SLOTS` nothing of this applies.
+
 ## 5. The run directory
 
 ```

@@ -57,6 +57,8 @@ class KeyValueFile:
 
 
 class Config(KeyValueFile):
+	limit = 0
+
 	def text(self, key: str, default: str = "") -> str:
 		return self.values.get(key, default)
 
@@ -90,7 +92,14 @@ class Config(KeyValueFile):
 
 	def workers(self) -> int:
 		import os
-		return self.integer("cpu") or os.cpu_count() or 1
+		asked = self.integer("cpu") or os.cpu_count() or 1
+		return min(asked, self.limit) if self.limit else asked
+
+	def limited(self, cores: int) -> "Config":
+		import copy
+		view = copy.copy(self)
+		view.limit = cores
+		return view
 
 	def items(self, prefix: str) -> dict[str, str]:
 		cut = len(prefix)
@@ -101,6 +110,7 @@ class Status(KeyValueFile):
 	OK = "ok"
 	FAILED = "failed"
 	RUNNING = "running"
+	WAITING = "waiting"
 
 	@property
 	def state(self) -> Optional[str]:

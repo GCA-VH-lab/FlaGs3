@@ -1,6 +1,7 @@
 import csv
 from pathlib import Path
 
+from flags3 import slots
 from flags3.scan import Hit, ScanError, WindowScan
 from flags3.tools import Tool
 
@@ -8,6 +9,7 @@ CONTIG_COLUMNS = ("sequence_id", "seq_id", "contig", "scaffold", "record_id")
 
 
 class Sismis(WindowScan):
+	slot = slots.HEAVY
 	name = "sismis"
 	tool_name = "sismis"
 	report_file = "secretion.tsv"

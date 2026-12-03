@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
-from flags3 import fasta, features
+from flags3 import fasta, features, slots
 from flags3.log import note
 from flags3.schema import Annotation, Row
 from flags3.stage import Stage
@@ -29,6 +29,9 @@ class Features(Stage):
 
 	def wanted(self, config) -> bool:
 		return config.flag("tmhmm") or config.flag("signalp")
+
+	def slot_for(self, config):
+		return slots.HEAVY if config.flag("local_tmhmm") or config.flag("local_signalp") else None
 
 	def run(self, run, config, out: Path) -> None:
 		if not self.wanted(config):

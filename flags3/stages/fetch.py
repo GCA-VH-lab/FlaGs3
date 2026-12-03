@@ -5,6 +5,7 @@ from typing import Optional
 
 from flags3 import ena, fasta, mgnify, ncbi, net
 from flags3.inputs import InputList
+from flags3.slots import NETWORK
 from flags3.log import note
 from flags3.schema import MISSING, Failure, GenomeFiles, QueryTarget
 from flags3.stage import Stage
@@ -97,6 +98,7 @@ class GenomeCache:
 
 class Fetch(Stage):
 	name = "fetch"
+	slot = NETWORK
 	RETRY_PAUSE = 5.0
 
 	def run(self, run, config, out: Path) -> None:

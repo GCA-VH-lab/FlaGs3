@@ -1163,3 +1163,51 @@ to both caches when it is run on the default genome directory; given another
 directory it handles genomes only, since the search cache has one place.
 `--no_cache` passes no cache to `LocalBlast`. Remote searches are not cached:
 NCBI's databases change without a stamp FlaGs3 could read.
+
+### Slots: several runs sharing a machine
+
+`slots.py` lets independent `flags3` processes share cores, the disk and the
+network without a daemon. It is switched on by the environment variable
+`FLAGS3_SLOTS`, a directory; without it `Slots.from_environment()` is `None`
+and the runner behaves as before.
+
+A slot is a file `<kind>.<n>.lock` in that directory, held by an exclusive
+`flock` on an open descriptor. The kernel drops such a lock when the process
+exits for any reason, so a killed run cannot leave a slot taken; this is why
+it is not a file whose existence means "taken", as the whole-run lock of 2.x
+was. There are three kinds, with defaults in `DEFAULTS` and overrides read
+from `slots.tsv`: `heavy` (1 slot, 6 cores), `light` (2 slots, 1 core) and
+`network` (3 slots, no core limit). A stage states its kind through
+`Stage.slot`, `light` unless it says otherwise, or through `slot_for(config)`
+when it depends on the options: `blast` is heavy for a local search and takes
+no slot for a remote one, `tree` is heavy only with IQ-TREE, `features` only
+when a predictor runs locally. `None` means the stage waits for nobody.
+
+`Slots.take` tries the candidate files in order with a non-blocking lock and
+sleeps `POLL_SECONDS` between rounds. The candidates of a kind are its own
+slots and then those of the kinds in `BORROWS`: a light stage may take the
+heavy slot. This is what keeps cores busy when only light work is queued, and
+it costs a heavy stage at most the remainder of one light stage. A single
+pool of core tokens was rejected: a stage needing six tokens can be starved
+indefinitely by stages needing one. Polling, not blocking, because a stage
+has several candidate files and a blocking lock can wait on only one. There
+is no queue and no order; a fair order needs shared state that survives
+crashes, which is what the locks avoid.
+
+`Runner.execute` takes the slot before the stage starts and releases it in a
+`finally`, so a failing stage gives it back. If it had to wait it writes
+`status = waiting` and `waiting_since` (epoch seconds) to the stage's
+`status.tsv` and reports the wait; afterwards the status carries `waited`,
+the seconds spent waiting. A service that limits the run time of a job can
+subtract these, and can see a wait in progress. The stage receives
+`config.limited(cores)`, a shallow copy whose `workers()` is the smaller of
+`-c` and the slot's cores, so no stage needed changing to respect the limit.
+A background stage takes its slot in its own thread like any other.
+
+The same directory carries request pacing. `Downloader` replaces its
+per-process `RateLimiter` by `SharedRateLimiter` when slots are on: one file
+per downloader class holds the time of the next free request; a caller locks
+it, books the slot after the later of now and that time, unlocks and sleeps
+until its turn. A stored time more than `MAX_BACKLOG_SECONDS` ahead is taken
+for stale and cut. IPG lookups go through Biopython's own pacing and are not
+shared; they are bounded by the three network slots instead.

@@ -2,8 +2,9 @@ import threading
 import time
 import traceback
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Optional
 
+from flags3 import slots
 from flags3.run import Config, RunDir, RunError, Status
 
 
@@ -18,19 +19,24 @@ class Stage:
 	optional = False
 	background = False
 	barrier = False
+	slot: Optional[str] = slots.LIGHT
 
 	def run(self, run: RunDir, config: Config, out: Path) -> None:
 		raise NotImplementedError
+
+	def slot_for(self, config: Config) -> Optional[str]:
+		return self.slot
 
 	def wanted(self, config: Config) -> bool:
 		return True
 
 
 class Runner:
-	def __init__(self, run: RunDir, config: Config, report=print):
+	def __init__(self, run: RunDir, config: Config, report=print, shared: Optional[slots.Slots] = None):
 		self.run = run
 		self.config = config
 		self.report = report
+		self.slots = shared if shared is not None else slots.Slots.from_environment()
 
 	def missing(self, stage: Stage) -> list[str]:
 		return [name for name in stage.requires if not self.run.has(name)]
@@ -42,13 +48,19 @@ class Runner:
 				stage.name, ", ".join(missing)))
 		out = self.run.reset(stage.name)
 		status = self.run.status(stage.name)
+		held = self._take(stage, status)
+		config = self.config.limited(held.cores) if held and held.cores else self.config
 		status.set("status", Status.RUNNING)
 		status.set("started", time.strftime("%Y-%m-%d %H:%M:%S"))
 		status.save()
 		self.report(">> {}".format(stage.name))
 		clock = time.perf_counter()
 		try:
-			stage.run(self.run, self.config, out)
+			try:
+				stage.run(self.run, config, out)
+			finally:
+				if held:
+					held.release()
 		except Exception as error:
 			status.set("status", Status.FAILED)
 			status.set("seconds", "{:.2f}".format(time.perf_counter() - clock))
@@ -66,6 +78,24 @@ class Runner:
 		status.save()
 		self.report(">> {} done in {:.1f} s".format(stage.name, time.perf_counter() - clock))
 		return True
+
+	def _take(self, stage: Stage, status: Status) -> Optional[slots.Held]:
+		kind = stage.slot_for(self.config) if self.slots else None
+		if not kind:
+			return None
+
+		def waiting() -> None:
+			status.set("status", Status.WAITING)
+			status.set("waiting_since", "{:.0f}".format(time.time()))
+			status.save()
+			self.report(">> {}: waiting for a free {} slot".format(stage.name, kind))
+
+		held = self.slots.take(kind, waiting)
+		status.values.pop("waiting_since", None)
+		status.set("waited", "{:.2f}".format(held.waited))
+		if held.waited:
+			self.report(">> {}: has a {} slot after {:.1f} s".format(stage.name, held.kind, held.waited))
+		return held
 
 	def execute_all(self, stages: Iterable[Stage]) -> dict[str, bool]:
 		results: dict[str, bool] = {}

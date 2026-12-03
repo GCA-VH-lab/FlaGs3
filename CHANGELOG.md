@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.12.0
+
+- Several runs can share one machine: with the environment variable
+  `FLAGS3_SLOTS` set to a directory, each stage waits for a free slot of its
+  kind (heavy, light or network) among all runs that use that directory and
+  runs with that slot's cores, and requests to NCBI, ENA and MGnify are
+  paced across the runs. A stage that waits says so and records the time in
+  its `status.tsv`. Nothing changes without the variable.
+
 ## 3.11.0
 
 - The hits of a local BlastP search (`-bm local`) are kept in

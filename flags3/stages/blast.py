@@ -4,7 +4,7 @@ from typing import ClassVar
 
 from Bio import Entrez
 
-from flags3 import blast, home, ncbi
+from flags3 import blast, home, ncbi, slots
 from flags3.inputs import InputList
 from flags3.log import note
 from flags3.schema import Row
@@ -43,6 +43,9 @@ class Blast(Stage):
 
 	def wanted(self, config) -> bool:
 		return bool(config.text("blast_input")) or config.flag("blast_inline")
+
+	def slot_for(self, config):
+		return slots.HEAVY if config.text("blast_mode", "remote") == "local" else None
 
 	def run(self, run, config, out: Path) -> None:
 		queries = queries_of(run, config)

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from flags3 import fasta, tree
+from flags3 import fasta, slots, tree
 from flags3.log import note
 from flags3.schema import Row
 from flags3.stage import Stage
@@ -23,6 +23,9 @@ class Tree(Stage):
 
 	def wanted(self, config) -> bool:
 		return config.flag("tree") or config.flag("iqtree") or config.flag("tree_order")
+
+	def slot_for(self, config):
+		return slots.HEAVY if config.flag("iqtree") else slots.LIGHT
 
 	def run(self, run, config, out: Path) -> None:
 		tools = Tools.load(config.tools_table())

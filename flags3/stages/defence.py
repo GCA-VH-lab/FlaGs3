@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
-from flags3 import fasta, windows
+from flags3 import fasta, slots, windows
 from flags3.log import debug, note, record_command
 from flags3.schema import MISSING, Annotation, Gene, Row, Window
 from flags3.stage import Stage
@@ -89,6 +89,7 @@ READERS = {"defensefinder": read_defensefinder, "padloc": read_padloc}
 
 
 class Defence(Stage):
+	slot = slots.HEAVY
 	name = "defence"
 	requires = ("extract",)
 	optional = True

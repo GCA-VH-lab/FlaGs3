@@ -1,6 +1,7 @@
 import csv
 from pathlib import Path
 
+from flags3 import slots
 from flags3.scan import Hit, ScanError, WindowScan
 from flags3.tools import Tool
 
@@ -57,6 +58,7 @@ def parse_summary(path: Path, kind: str):
 
 
 class Genomad(WindowScan):
+	slot = slots.HEAVY
 	name = "genomad"
 	tool_name = "genomad"
 	report_file = "mobile_elements.tsv"

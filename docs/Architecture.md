@@ -861,6 +861,19 @@ versions do not, which is documented and not worked around. With `-bm
 remote` the option is an error, not a no-op: QBLAST would need an Entrez
 query instead, and a filter that silently does nothing is worse than none.
 
+BLAST looks for `taxonomy4blast.sqlite3` in the working directory and in the
+directories of the `BLASTDB` variable, not beside a database given by path.
+Until 3.10.1 FlaGs3 set neither, so with `-bd /path/refseq_protein -bx 2759`
+BLAST+ 2.15 and later printed "requires additional data files" on its error
+stream, exited 0 and searched everything; the message was only ever recorded
+for a failed command, and the exclusion did nothing. `LocalBlast._environment`
+now puts the database's directory first in `BLASTDB` (a database named
+without a directory is left to the user's own `BLASTDB`), and a search with
+an exclusion whose error stream carries that message raises `BlastError`.
+The message, not the presence of the file, is the test: an older BLAST or a
+species-level id on a database without the file behaves differently, and
+what matters is whether BLAST says it could not apply the filter.
+
 ## Proviruses and classifications
 
 geNomad reports two kinds of thing, and only one is an element: a provirus

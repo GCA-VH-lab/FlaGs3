@@ -1,3 +1,4 @@
+import os
 import stat
 
 import pytest
@@ -200,3 +201,35 @@ def test_a_blastp_row_without_qseqid_searches_one_by_one(tmp_path, monkeypatch):
 	hits = HitRow.read(run.stage_file("blast", HitRow.FILE))
 	assert [h.accession for h in hits if h.query == "WP_200.1"] == ["WP_004.1", "WP_009.1"]
 	assert blast.LocalBlast(Tools.load().tools["blastp"], "d", 1, 5, 1, tmp_path).batched
+
+
+def _env_recording_blastp(record, stderr=""):
+	return "#!/bin/sh\necho \"BLASTDB=$BLASTDB\" > {}\n{}printf 'WP_004\\t1e-50\\t200.5\\tprotein\\n'\n".format(
+		record, "echo '{}' >&2\n".format(stderr) if stderr else "")
+
+
+def test_local_blast_points_blast_at_the_database_directory(tmp_path, monkeypatch):
+	record = tmp_path / "env.txt"
+	database = tmp_path / "dbs" / "refseq_protein"
+	monkeypatch.delenv("BLASTDB", raising=False)
+	run, runner = _local_run(tmp_path, _env_recording_blastp(record), blast_db=str(database), blast_exclude="2759")
+	assert runner.execute(Blast())
+	assert record.read_text().strip() == "BLASTDB={}".format(database.parent)
+	monkeypatch.setenv("BLASTDB", "/elsewhere")
+	run, runner = _local_run(tmp_path / "second", _env_recording_blastp(record), blast_db=str(database))
+	assert runner.execute(Blast())
+	assert record.read_text().strip() == "BLASTDB={}{}/elsewhere".format(database.parent, os.pathsep)
+	run, runner = _local_run(tmp_path / "bare", _env_recording_blastp(record), blast_db="mydb")
+	assert runner.execute(Blast())
+	assert record.read_text().strip() == "BLASTDB=/elsewhere"
+
+
+def test_an_exclusion_blast_could_not_apply_stops_the_search(tmp_path):
+	warning = "The -taxids command line option requires additional data files. Please see the section"
+	record = tmp_path / "env.txt"
+	run, runner = _local_run(tmp_path, _env_recording_blastp(record, warning), blast_exclude="2759")
+	with pytest.raises(blast.BlastError, match="excluded nothing"):
+		runner.execute(Blast())
+	assert run.status("blast").get("status") == "failed"
+	run, runner = _local_run(tmp_path / "plain", _env_recording_blastp(record, warning))
+	assert runner.execute(Blast())

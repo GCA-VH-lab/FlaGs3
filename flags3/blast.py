@@ -1,3 +1,4 @@
+import os
 import re
 import subprocess
 import time
@@ -20,6 +21,8 @@ TAXIDS = re.compile(r"^\d+(,\d+)*$")
 BLAST_URL = "https://blast.ncbi.nlm.nih.gov/Blast.cgi"
 POLL_SECONDS = 60
 QUERY_COLUMN = "qseqid"
+TAXONOMY_FILE = "taxonomy4blast.sqlite3"
+NO_TAXONOMY = "requires additional data files"
 DB_ALIASES = {
 	"remote": {"refseq_select": "refseq_select_prot", "refseq_protein": "refseq_protein", "genbank": "nr", "nr": "nr", "swissprot": "swissprot"},
 	"local": {"refseq_select": "refseq_select_protein", "refseq_protein": "refseq_protein", "genbank": "nr", "nr": "nr", "swissprot": "swissprot"},
@@ -206,6 +209,14 @@ class LocalBlast:
 				found[name].append(hit)
 		return [found[name] for name in names]
 
+	def _environment(self) -> dict:
+		env = self.tool.environment() or dict(os.environ)
+		directory = os.path.dirname(self.database)
+		if directory:
+			known = [p for p in env.get("BLASTDB", "").split(os.pathsep) if p]
+			env["BLASTDB"] = os.pathsep.join([os.path.abspath(directory)] + known)
+		return env
+
 	def _run(self, fasta: str) -> list[tuple[str, BlastHit]]:
 		found, where = self.tool.locate()
 		if not found:
@@ -219,10 +230,13 @@ class LocalBlast:
 		if self.exclude:
 			argv += ["-negative_taxids", ",".join(self.exclude)]
 		debug("blast: " + " ".join(argv))
-		done = subprocess.run(argv, capture_output=True, text=True, env=self.tool.environment())
+		done = subprocess.run(argv, capture_output=True, text=True, env=self._environment())
 		record_command(argv, done.returncode, stderr=done.stderr)
 		if done.returncode != 0:
 			raise BlastError("blastp exited {}: {}".format(done.returncode, brief(done.stderr)))
+		if self.exclude and NO_TAXONOMY in done.stderr:
+			raise BlastError("blastp could not find {} and excluded nothing; put that file, which comes inside NCBI's database archives, "
+				"beside the database".format(TAXONOMY_FILE))
 		hits = []
 		for line in done.stdout.splitlines():
 			parts = line.split("\t")

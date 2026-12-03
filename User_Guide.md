@@ -263,11 +263,14 @@ refseq_protein` in an empty directory; hundreds of GB), or your own from
 `-bd /data/blastdb/refseq_protein`. FlaGs3 can only use hits whose genomes
 it can fetch, so a search of all of RefSeq spends most of its hits on
 bacteria and archaea anyway; `-bx 2759` makes that explicit and keeps
-eukaryotic proteins from taking the places. `-bx` needs the taxonomy files
-NCBI ships inside its databases (`taxonomy4blast.sqlite3` beside the
-database, or in the directory `BLASTDB` names) and, for an id above species
-level such as 2759, BLAST+ 2.15 or newer; older versions take species ids
-only and silently match nothing else.
+eukaryotic proteins from taking the places. For an id above species level
+such as 2759, `-bx` needs BLAST+ 2.15 or newer and the taxonomy file NCBI
+ships inside its database archives, `taxonomy4blast.sqlite3`, in the same
+directory as the database; `update_blastdb.pl` puts it there. FlaGs3 tells
+BLAST to look in that directory, which BLAST does not do by itself. If
+BLAST still reports that it cannot find the file, the search has excluded
+nothing and FlaGs3 stops with an error instead of using the hits. For a
+database of your own, copy the file from any NCBI database directory.
 
 ## 4. Running
 

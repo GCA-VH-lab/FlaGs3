@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.10.1
+
+- `-bx` did not exclude anything above species level from a local BlastP
+  search when the database was given by path: BLAST looks for its taxonomy
+  file (`taxonomy4blast.sqlite3`) in the directories of `BLASTDB`, not
+  beside the database, and carried on without it, so `-bx 2759` searched
+  eukaryotes too. FlaGs3 now points BLAST at the database's directory, and
+  a search that could not apply the exclusion stops with an error instead of
+  returning unfiltered hits.
+
 ## 3.10.0
 
 - Synteny is now called the nucleotide similarity graph, which is what it

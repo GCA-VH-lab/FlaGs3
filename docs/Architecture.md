@@ -1211,3 +1211,16 @@ it, books the slot after the later of now and that time, unlocks and sleeps
 until its turn. A stored time more than `MAX_BACKLOG_SECONDS` ahead is taken
 for stale and cut. IPG lookups go through Biopython's own pacing and are not
 shared; they are bounded by the three network slots instead.
+
+### The blastp task
+
+`-bt/--blast_task` appends `-task` to the local `blastp` call, like `-bx`
+after the tools-table command, and is part of the cache key. It is an option
+and not a second tool row because it is a property of one search, which a web
+form offers per job. A tools-table command that already carries `-task` and
+`-bt` together are refused when the searcher is built, since BLAST rejects a
+repeated option only after the run has been set up. With `-bm remote` the
+option is an error, as `-bx` is. Measured on `refseq_protein` (170 billion
+residues, 8 threads, storage at about 0.9 GB/s): 3 min 11 s with the default
+task at 569% CPU, 2 min 41 s with `blastp-fast` at 297%; the search is then
+waiting for the disk, which is why the gain in time is small there.

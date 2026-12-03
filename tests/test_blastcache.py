@@ -129,6 +129,10 @@ def test_a_repeated_local_search_is_not_run_again(tmp_path, monkeypatch):
 	run, runner = _run(tmp_path, "five", ["MKVLLAKQ"], blast_exclude="2759")
 	assert runner.execute(Blast())
 	assert len(_calls(tmp_path)) == 4 and len(blastcache.entries(tmp_path / "cache")) == 4
+	for name in ("six", "seven"):
+		run, runner = _run(tmp_path, name, ["MKVLLAKQ"], blast_task="blastp-fast")
+		assert runner.execute(Blast())
+	assert len(_calls(tmp_path)) == 5 and len(blastcache.entries(tmp_path / "cache")) == 5
 
 
 def test_cache_command_shows_and_prunes_searches(tmp_path, monkeypatch, capsys):

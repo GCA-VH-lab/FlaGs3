@@ -246,6 +246,7 @@ MKVLLAKQRTV...	BLAST
 -be 1e-5        E-value cutoff
 -bh 50          hits carried forward as queries, per starting point; each is a
                 genome and a row
+-bt blastp-fast local only: the faster and less sensitive blastp task
 -bx 2759        local only: leave these taxonomy ids, and everything below
                 them, out of the search (2759 = eukaryotes)
 -bw 60          minutes to wait on NCBI's queue
@@ -269,6 +270,15 @@ prunes the stored searches together with the genomes (section 2).
 The hits go to `blast/hits.tsv` with E-values and descriptions, and
 `blast/accessions.txt` is a ready input list for repeating the run without
 searching again.
+
+A local search of all of `refseq_protein` reads the whole database from
+disk every time, minutes per search on fast storage, because it is larger
+than the memory of most machines. Two things make it faster. NCBI's
+`refseq_select_prot` is a representative subset about a sixth of the size,
+which stays in the file cache after the first search. And `-bt blastp-fast`
+does less than half the computing of the default task at some cost in
+sensitivity for distant homologues; it helps where computing is the limit
+and little where reading the database is.
 
 A local database is one of NCBI's preformatted ones, fetched with the
 `update_blastdb.pl` that comes with BLAST+ (`update_blastdb.pl --decompress

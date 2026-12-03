@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.13.0
+
+- `-bt/--blast_task blastp-fast` runs a local BlastP search with BLAST's
+  faster, less sensitive task. Searches with different tasks are cached
+  separately.
+
 ## 3.12.0
 
 - Several runs can share one machine: with the environment variable

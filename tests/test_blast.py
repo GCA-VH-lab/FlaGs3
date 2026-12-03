@@ -233,3 +233,27 @@ def test_an_exclusion_blast_could_not_apply_stops_the_search(tmp_path):
 	assert run.status("blast").get("status") == "failed"
 	run, runner = _local_run(tmp_path / "plain", _env_recording_blastp(record, warning))
 	assert runner.execute(Blast())
+
+
+def test_blast_task_reaches_local_blastp_and_is_local_only(tmp_path):
+	record = tmp_path / "argv.txt"
+	body = "#!/bin/sh\necho \"$@\" > {}\nprintf 'WP_004\\t1e-50\\t200.5\\tprotein\\n'\n".format(record)
+	run, runner = _local_run(tmp_path, body, blast_task="blastp-fast", blast_exclude="2759")
+	assert runner.execute(Blast())
+	assert record.read_text().strip().endswith("-negative_taxids 2759 -task blastp-fast")
+	run, runner = _local_run(tmp_path / "plain", body)
+	assert runner.execute(Blast())
+	assert "-task" not in record.read_text()
+	run, runner = _local_run(tmp_path / "remote", body, blast_task="blastp-fast", blast_mode="remote", user_email="a@b.c")
+	with pytest.raises(blast.BlastError, match="local database"):
+		runner.execute(Blast())
+	tools = Tools.load(None)
+	assert blast.LocalBlast(tools["blastp"], "db", 1e-5, 5, 1, tmp_path, task="blastp-fast").task == "blastp-fast"
+	table = tmp_path / "task.tsv"
+	table.write_text("#name\tcommand\nblastp\tblastp -task blastp -query {in} -db {db}\n")
+	with pytest.raises(blast.BlastError, match="already sets -task"):
+		blast.LocalBlast(Tools.load(table)["blastp"], "db", 1e-5, 5, 1, tmp_path, task="blastp-fast")
+	from flags3.cli import build_parser
+	assert build_parser().parse_args(["run", "-i", "x", "-bt", "blastp-fast"]).blast_task == "blastp-fast"
+	with pytest.raises(SystemExit):
+		build_parser().parse_args(["run", "-i", "x", "-bt", "megablast"])

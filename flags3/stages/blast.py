@@ -59,6 +59,8 @@ class Blast(Stage):
 			raise blast.BlastError("remote BLAST needs -u/--user_email")
 		if mode == "remote" and blast.parse_taxids(config.text("blast_exclude")):
 			raise blast.BlastError("-bx/--blast_exclude works on a local database; add -bm local and -bd")
+		if mode == "remote" and config.text("blast_task"):
+			raise blast.BlastError("-bt/--blast_task works on a local database; add -bm local and -bd")
 		Entrez.email = email
 		Entrez.tool = "flags3"
 		if ncbi.api_key(config):
@@ -105,6 +107,7 @@ class Blast(Stage):
 		if mode == "local":
 			tools = Tools.load(config.tools_table())
 			return blast.LocalBlast(tools["blastp"], database, evalue, hits, config.workers(), out / "raw",
-				blast.parse_taxids(config.text("blast_exclude")), None if config.flag("no_cache") else home.BLAST_CACHE)
+				blast.parse_taxids(config.text("blast_exclude")), None if config.flag("no_cache") else home.BLAST_CACHE,
+				config.text("blast_task"))
 		return blast.RemoteBlast(database, evalue, hits, config.text("user_email"),
 			config.number("blast_wait", 60) * 60, report=lambda m: print(">> " + m, flush=True))

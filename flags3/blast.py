@@ -22,6 +22,7 @@ TAXIDS = re.compile(r"^\d+(,\d+)*$")
 BLAST_URL = "https://blast.ncbi.nlm.nih.gov/Blast.cgi"
 POLL_SECONDS = 60
 QUERY_COLUMN = "qseqid"
+TASK_OPTION = "-task"
 TAXONOMY_FILE = "taxonomy4blast.sqlite3"
 NO_TAXONOMY = "requires additional data files"
 DB_ALIASES = {
@@ -186,7 +187,9 @@ class RemoteBlast:
 
 class LocalBlast:
 	def __init__(self, tool: Tool, database: str, evalue: float, max_hits: int, threads: int, work: Path,
-			exclude: Optional[list[str]] = None, cache_root: Optional[Path] = None):
+			exclude: Optional[list[str]] = None, cache_root: Optional[Path] = None, task: str = ""):
+		if task and TASK_OPTION in tool.command.split():
+			raise BlastError("the blastp row of the tools table already sets {}; drop it there or leave out -bt".format(TASK_OPTION))
 		self.tool = tool
 		self.database = DB_ALIASES["local"].get(database, database)
 		self.evalue = evalue
@@ -194,9 +197,10 @@ class LocalBlast:
 		self.threads = threads
 		self.work = work
 		self.exclude = exclude or []
+		self.task = task
 		self.cache = None
 		if cache_root is not None:
-			self.cache = BlastCache(cache_root, self.database, [tool.command, repr(float(evalue)), ",".join(sorted(self.exclude))])
+			self.cache = BlastCache(cache_root, self.database, [tool.command, repr(float(evalue)), ",".join(sorted(self.exclude)), task])
 
 	@property
 	def batched(self) -> bool:
@@ -258,6 +262,8 @@ class LocalBlast:
 			argv += ["-num_threads", str(self.threads)]
 		if self.exclude:
 			argv += ["-negative_taxids", ",".join(self.exclude)]
+		if self.task:
+			argv += [TASK_OPTION, self.task]
 		debug("blast: " + " ".join(argv))
 		done = subprocess.run(argv, capture_output=True, text=True, env=self._environment())
 		record_command(argv, done.returncode, stderr=done.stderr)

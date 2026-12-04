@@ -203,3 +203,99 @@ def test_pacing_is_shared_between_limiters(tmp_path):
 	path.write_text("rubbish")
 	SharedRateLimiter(1000.0, path).wait()
 	SharedRateLimiter(0.0, path).wait()
+
+
+def _queue_up(shared, kind, names, taken, gap=0.15, hold=0.05):
+	def wait(name):
+		held = shared.take(kind)
+		taken.append(name)
+		time.sleep(hold)
+		held.release()
+	threads = []
+	for name in names:
+		threads.append(threading.Thread(target=wait, args=(name,)))
+		threads[-1].start()
+		time.sleep(gap)
+	return threads
+
+
+def test_waiting_stages_are_served_in_the_order_they_came(tmp_path):
+	for attempt in range(3):
+		shared = Slots(tmp_path / "s{}".format(attempt))
+		first = shared.take(HEAVY)
+		taken = []
+		threads = _queue_up(shared, HEAVY, "abcdef", taken)
+		assert taken == [] and len(list(shared.queue(HEAVY).glob("*.ticket"))) == 6
+		first.release()
+		for thread in threads:
+			thread.join(timeout=10)
+		assert taken == list("abcdef")
+		assert list(shared.queue(HEAVY).iterdir()) == []
+
+
+def test_the_ticket_of_a_dead_process_does_not_hold_the_queue(tmp_path):
+	shared = Slots(tmp_path / "s")
+	shared.queue(HEAVY).mkdir(parents=True)
+	stale = shared.queue(HEAVY) / "00000000000000000001.1.1.ticket"
+	stale.write_text("")
+	(shared.queue(HEAVY) / "00000000000000000002.1.1.new").write_text("")
+	clock = time.perf_counter()
+	held = shared.take(HEAVY)
+	assert time.perf_counter() - clock < 1 and held.waited == 0.0 and not stale.exists()
+	held.release()
+	script = "import sys, time\nfrom pathlib import Path\nfrom flags3.slots import Slots\nSlots(Path(sys.argv[1])).take('heavy')\n"
+	holder = shared.take(HEAVY)
+	waiter = subprocess.Popen([sys.executable, "-c", script, str(tmp_path / "s")])
+	deadline = time.time() + 10
+	while not list(shared.queue(HEAVY).glob("*.ticket")) and time.time() < deadline:
+		time.sleep(0.05)
+	assert len(list(shared.queue(HEAVY).glob("*.ticket"))) == 1
+	waiter.kill()
+	waiter.wait()
+	taken = []
+	threads = _queue_up(shared, HEAVY, "a", taken)
+	holder.release()
+	threads[0].join(timeout=10)
+	assert taken == ["a"] and list(shared.queue(HEAVY).glob("*.ticket")) == []
+
+
+def test_a_borrower_does_not_overtake_the_waiting_owners_of_a_slot(tmp_path):
+	shared = Slots(tmp_path / "s")
+	lights = [shared.take(LIGHT), shared.take(LIGHT)]
+	heavy = shared.take(HEAVY)
+	taken = []
+	borrowers = _queue_up(shared, LIGHT, ["light"], taken)
+	owners = _queue_up(shared, HEAVY, ["heavy"], taken, hold=0.4)
+	heavy.release()
+	owners[0].join(timeout=10)
+	borrowers[0].join(timeout=10)
+	assert taken == ["heavy", "light"]
+	for held in lights:
+		held.release()
+
+
+def test_a_free_slot_is_taken_at_once_and_reported_as_no_wait(tmp_path):
+	shared = Slots(tmp_path / "s")
+	told = []
+	held = shared.take(LIGHT, lambda: told.append(1))
+	assert held.waited == 0.0 and told == [] and held.kind == LIGHT
+	second = shared.take(LIGHT)
+	third = shared.take(LIGHT)
+	assert (second.kind, third.kind) == (LIGHT, HEAVY)
+	for h in (held, second, third):
+		h.release()
+
+
+def test_order_holds_between_processes(tmp_path):
+	shared = Slots(tmp_path / "s")
+	first = shared.take(HEAVY)
+	waiters = []
+	for n in range(4):
+		waiters.append(subprocess.Popen([sys.executable, "-c", HOLDER, str(tmp_path / "s"), HEAVY, "0.2"], stdout=subprocess.PIPE, text=True))
+		deadline = time.time() + 10
+		while len(list(shared.queue(HEAVY).glob("*.ticket"))) <= n and time.time() < deadline:
+			time.sleep(0.02)
+	first.release()
+	spans = [tuple(float(x) for x in waiter.communicate(timeout=20)[0].split()) for waiter in waiters]
+	assert spans == sorted(spans)
+	assert all(later[0] >= earlier[1] - 0.01 for earlier, later in zip(spans, spans[1:]))

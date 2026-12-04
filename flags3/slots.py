@@ -1,11 +1,14 @@
 import fcntl
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Optional
 
 ENV = "FLAGS3_SLOTS"
 TABLE = "slots.tsv"
+QUEUE = "queue"
+TICKET = ".ticket"
 HEAVY = "heavy"
 LIGHT = "light"
 NETWORK = "network"
@@ -30,6 +33,56 @@ class Held:
 		if self.descriptor is not None:
 			os.close(self.descriptor)
 			self.descriptor = None
+
+
+class Ticket:
+	def __init__(self, directory: Path):
+		directory.mkdir(parents=True, exist_ok=True)
+		name = "{:020d}.{}.{}".format(time.time_ns(), os.getpid(), threading.get_ident())
+		draft = directory / (name + ".new")
+		self.path = directory / (name + TICKET)
+		self.descriptor = os.open(draft, os.O_CREAT | os.O_RDWR, 0o666)
+		fcntl.flock(self.descriptor, fcntl.LOCK_EX)
+		os.rename(draft, self.path)
+
+	def first(self) -> bool:
+		return not Ticket.waiting(self.path.parent, self.path.name)
+
+	def drop(self) -> None:
+		if self.descriptor is not None:
+			try:
+				os.unlink(self.path)
+			except FileNotFoundError:
+				pass
+			os.close(self.descriptor)
+			self.descriptor = None
+
+	@staticmethod
+	def waiting(directory: Path, before: Optional[str] = None) -> bool:
+		try:
+			names = sorted(name for name in os.listdir(directory) if name.endswith(TICKET))
+		except FileNotFoundError:
+			return False
+		return any(Ticket.alive(directory / name) for name in names if before is None or name < before)
+
+	@staticmethod
+	def alive(path: Path) -> bool:
+		try:
+			descriptor = os.open(path, os.O_RDWR)
+		except FileNotFoundError:
+			return False
+		try:
+			fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		except OSError:
+			return True
+		else:
+			try:
+				os.unlink(path)
+			except FileNotFoundError:
+				pass
+			return False
+		finally:
+			os.close(descriptor)
 
 
 class Slots:
@@ -68,24 +121,40 @@ class Slots:
 			found += [(self.directory / "{}.{}.lock".format(name, n), name, cores) for n in range(count)]
 		return found
 
+	def queue(self, kind: str) -> Path:
+		return self.directory / QUEUE / kind
+
 	def take(self, kind: str, on_wait: Optional[Callable[[], None]] = None) -> Held:
 		candidates = self.candidates(kind)
 		started = time.perf_counter()
 		told = False
-		while True:
-			for path, name, cores in candidates:
-				descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o666)
-				try:
-					fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-				except OSError:
-					os.close(descriptor)
-					continue
-				return Held(descriptor, name, cores, time.perf_counter() - started if told else 0.0)
-			if not told:
-				told = True
-				if on_wait:
-					on_wait()
-			time.sleep(POLL_SECONDS)
+		ticket = Ticket(self.queue(kind))
+		try:
+			while True:
+				held = self._free(kind, candidates) if ticket.first() else None
+				if held:
+					held.waited = time.perf_counter() - started if told else 0.0
+					return held
+				if not told:
+					told = True
+					if on_wait:
+						on_wait()
+				time.sleep(POLL_SECONDS)
+		finally:
+			ticket.drop()
+
+	def _free(self, kind: str, candidates: list[tuple[Path, str, int]]) -> Optional[Held]:
+		for path, name, cores in candidates:
+			if name != kind and Ticket.waiting(self.queue(name)):
+				continue
+			descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o666)
+			try:
+				fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+			except OSError:
+				os.close(descriptor)
+				continue
+			return Held(descriptor, name, cores, 0.0)
+		return None
 
 	def pace_file(self, name: str) -> Path:
 		return self.directory / "pace.{}".format(name)

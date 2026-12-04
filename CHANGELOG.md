@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.14.0
+
+- With `FLAGS3_SLOTS`, stages waiting for the same kind of slot are served
+  in the order they came. Until now whichever looked first after a slot was
+  freed took it, and a short stage could be overtaken again and again.
+
 ## 3.13.0
 
 - `-bt/--blast_task blastp-fast` runs a local BlastP search with BLAST's

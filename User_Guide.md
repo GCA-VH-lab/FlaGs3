@@ -442,9 +442,8 @@ for a free heavy slot`), and then runs with that slot's cores, or with `-c`
 if that is smaller. A light stage also takes the heavy slot when both light
 slots are busy and the heavy one is idle, so a machine doing only light work
 is not left with idle cores, and a heavy stage that arrives waits only for
-that one light stage. With the defaults at most 8 cores are in use. There is
-no order among the waiting: whichever stage looks first after a slot is
-freed gets it.
+that one light stage. With the defaults at most 8 cores are in use. Stages
+waiting for the same kind of slot are served in the order they came.
 
 To change the numbers, put a `slots.tsv` in that directory, one line per
 kind with the number of slots and the cores of each, separated by tabs:

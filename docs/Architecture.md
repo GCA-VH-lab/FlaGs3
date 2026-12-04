@@ -1190,9 +1190,23 @@ heavy slot. This is what keeps cores busy when only light work is queued, and
 it costs a heavy stage at most the remainder of one light stage. A single
 pool of core tokens was rejected: a stage needing six tokens can be starved
 indefinitely by stages needing one. Polling, not blocking, because a stage
-has several candidate files and a blocking lock can wait on only one. There
-is no queue and no order; a fair order needs shared state that survives
-crashes, which is what the locks avoid.
+has several candidate files and a blocking lock can wait on only one.
+
+The waiting are served in the order they came. 3.12.0 had no order, on the
+argument that a queue is shared state that must survive crashes; on the lab
+server a one-minute stage then lost four draws in a row to stages that had
+arrived after it and waited 45 minutes. The order is kept with the same
+device as the slots, so it needs no cleaning up either: before it looks at
+any slot, `take` puts a `Ticket` into `queue/<kind>/`, a file named by the
+time in nanoseconds, the process and the thread, on which it holds an
+exclusive `flock` until it has a slot. A stage may take a free slot only
+when no live ticket of its kind has an earlier name (`Ticket.first`). Whether
+a ticket is live is asked of the kernel: if its lock can be taken, its owner
+is gone and the file is removed (`Ticket.alive`), so a killed run leaves the
+queue as it leaves a slot. The ticket is written under another name and
+renamed once locked, because a ticket seen before its lock is held would be
+taken for dead. A borrower respects the owners: it passes over a slot of
+another kind while that kind has anyone waiting (`Slots._free`).
 
 `Runner.execute` takes the slot before the stage starts and releases it in a
 `finally`, so a failing stage gives it back. If it had to wait it writes

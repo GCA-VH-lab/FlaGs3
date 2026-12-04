@@ -12,6 +12,7 @@ from flags3.stage import Stage
 from flags3.tools import Tools
 
 ACCESSIONS = "accessions.txt"
+WAITING = "blast"
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,7 @@ def queries_of(run, config) -> list[blast.Query]:
 
 class Blast(Stage):
 	name = "blast"
+	prepared = None
 
 	def wanted(self, config) -> bool:
 		return bool(config.text("blast_input")) or config.flag("blast_inline")
@@ -49,7 +51,21 @@ class Blast(Stage):
 			return None
 		return slots.HEAVY if blast.large(config.text("blast_db", "refseq_select")) else slots.MODERATE
 
-	def run(self, run, config, out: Path) -> None:
+	def claim(self, run, config, out: Path):
+		if config.text("blast_mode", "remote") != "local":
+			return None
+		try:
+			queries, sequences, searcher = self._prepared(run, config, out)
+		except Exception:
+			return None
+		return blast.Claim(searcher, sequences) if searcher.cached else None
+
+	def _prepared(self, run, config, out: Path):
+		if self.prepared is None:
+			self.prepared = self._prepare(run, config, out)
+		return self.prepared
+
+	def _prepare(self, run, config, out: Path):
 		queries = queries_of(run, config)
 		if not queries:
 			raise blast.BlastError("no BLAST query: give -bi, or mark a line of the input list with a tab and BLAST")
@@ -69,6 +85,13 @@ class Blast(Stage):
 			Entrez.api_key = ncbi.api_key(config)
 		searcher = self._searcher(mode, config, out)
 		sequences = [query.sequence or blast.fetch_sequence(query.accession) for query in queries]
+		return queries, sequences, searcher
+
+	def run(self, run, config, out: Path) -> None:
+		queries, sequences, searcher = self._prepared(run, config, out)
+		mode = config.text("blast_mode", "remote")
+		if mode == "local":
+			searcher.threads = config.workers()
 		database = config.text("blast_db", "refseq_select")
 		if searcher.batched and len(queries) > 1:
 			note("BlastP ({}) for {} queries in one search against {}".format(mode, len(queries), database))
@@ -108,8 +131,9 @@ class Blast(Stage):
 		hits = config.integer("blast_hits", 50)
 		if mode == "local":
 			tools = Tools.load(config.tools_table())
+			shared = slots.Slots.from_environment()
 			return blast.LocalBlast(tools["blastp"], database, evalue, hits, config.workers(), out / "raw",
 				blast.parse_taxids(config.text("blast_exclude")), None if config.flag("no_cache") else home.BLAST_CACHE,
-				config.text("blast_task"))
+				config.text("blast_task"), shared.directory / WAITING if shared else None)
 		return blast.RemoteBlast(database, evalue, hits, config.text("user_email"),
 			config.number("blast_wait", 60) * 60, report=lambda m: print(">> " + m, flush=True))

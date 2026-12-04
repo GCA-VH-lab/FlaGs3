@@ -37,13 +37,15 @@ class Held:
 
 
 class Ticket:
-	def __init__(self, directory: Path):
+	def __init__(self, directory: Path, suffix: str = TICKET, text: str = ""):
 		directory.mkdir(parents=True, exist_ok=True)
 		name = "{:020d}.{}.{}".format(time.time_ns(), os.getpid(), threading.get_ident())
 		draft = directory / (name + ".new")
-		self.path = directory / (name + TICKET)
+		self.path = directory / (name + suffix)
 		self.descriptor = os.open(draft, os.O_CREAT | os.O_RDWR, 0o666)
 		fcntl.flock(self.descriptor, fcntl.LOCK_EX)
+		if text:
+			os.write(self.descriptor, text.encode())
 		os.rename(draft, self.path)
 
 	def first(self) -> bool:
@@ -59,12 +61,19 @@ class Ticket:
 			self.descriptor = None
 
 	@staticmethod
-	def waiting(directory: Path, before: Optional[str] = None) -> bool:
+	def names(directory: Path, suffix: str = TICKET) -> list[str]:
 		try:
-			names = sorted(name for name in os.listdir(directory) if name.endswith(TICKET))
+			return sorted(name for name in os.listdir(directory) if name.endswith(suffix))
 		except FileNotFoundError:
-			return False
-		return any(Ticket.alive(directory / name) for name in names if before is None or name < before)
+			return []
+
+	@staticmethod
+	def waiting(directory: Path, before: Optional[str] = None) -> bool:
+		return any(Ticket.alive(directory / name) for name in Ticket.names(directory) if before is None or name < before)
+
+	@staticmethod
+	def live(directory: Path, suffix: str) -> list[Path]:
+		return [directory / name for name in Ticket.names(directory, suffix) if Ticket.alive(directory / name)]
 
 	@staticmethod
 	def alive(path: Path) -> bool:
@@ -125,24 +134,39 @@ class Slots:
 	def queue(self, kind: str) -> Path:
 		return self.directory / QUEUE / kind
 
-	def take(self, kind: str, on_wait: Optional[Callable[[], None]] = None) -> Held:
+	def take(self, kind: str, on_wait: Optional[Callable[[], None]] = None, claim=None) -> Held:
 		candidates = self.candidates(kind)
 		started = time.perf_counter()
 		told = False
-		ticket = Ticket(self.queue(kind))
+		ticket = None
 		try:
 			while True:
-				held = self._free(kind, candidates) if ticket.first() else None
+				held = None
+				if claim is not None and claim.settled():
+					held = Held(None, "", 0, 0.0)
+				elif claim is not None and claim.parked():
+					if ticket:
+						ticket.drop()
+						ticket = None
+				else:
+					ticket = ticket or Ticket(self.queue(kind))
+					if ticket.first():
+						held = self._free(kind, candidates)
 				if held:
 					held.waited = time.perf_counter() - started if told else 0.0
 					return held
 				if not told:
 					told = True
+					if claim is not None:
+						claim.wait()
 					if on_wait:
 						on_wait()
 				time.sleep(POLL_SECONDS)
 		finally:
-			ticket.drop()
+			if ticket:
+				ticket.drop()
+			if claim is not None:
+				claim.close()
 
 	def _free(self, kind: str, candidates: list[tuple[Path, str, int]]) -> Optional[Held]:
 		for path, name, cores in candidates:

@@ -27,6 +27,9 @@ class Stage:
 	def slot_for(self, config: Config) -> Optional[str]:
 		return self.slot
 
+	def claim(self, run: RunDir, config: Config, out: Path):
+		return None
+
 	def wanted(self, config: Config) -> bool:
 		return True
 
@@ -48,7 +51,8 @@ class Runner:
 				stage.name, ", ".join(missing)))
 		out = self.run.reset(stage.name)
 		status = self.run.status(stage.name)
-		held = self._take(stage, status)
+		claim = self._claim(stage, out)
+		held = self._take(stage, status, claim)
 		config = self.config.limited(held.cores) if held and held.cores else self.config
 		status.set("status", Status.RUNNING)
 		status.set("started", time.strftime("%Y-%m-%d %H:%M:%S"))
@@ -79,7 +83,12 @@ class Runner:
 		self.report(">> {} done in {:.1f} s".format(stage.name, time.perf_counter() - clock))
 		return True
 
-	def _take(self, stage: Stage, status: Status) -> Optional[slots.Held]:
+	def _claim(self, stage: Stage, out: Path):
+		if not self.slots or not stage.slot_for(self.config):
+			return None
+		return stage.claim(self.run, self.config, out)
+
+	def _take(self, stage: Stage, status: Status, claim=None) -> Optional[slots.Held]:
 		kind = stage.slot_for(self.config) if self.slots else None
 		if not kind:
 			return None
@@ -90,11 +99,13 @@ class Runner:
 			status.save()
 			self.report(">> {}: waiting for a free {} slot".format(stage.name, kind))
 
-		held = self.slots.take(kind, waiting)
+		held = self.slots.take(kind, waiting, claim)
 		status.values.pop("waiting_since", None)
 		status.set("waited", "{:.2f}".format(held.waited))
-		if held.waited:
+		if held.waited and held.kind:
 			self.report(">> {}: has a {} slot after {:.1f} s".format(stage.name, held.kind, held.waited))
+		elif held.waited:
+			self.report(">> {}: answered by another run after {:.1f} s".format(stage.name, held.waited))
 		return held
 
 	def execute_all(self, stages: Iterable[Stage]) -> dict[str, bool]:

@@ -36,6 +36,7 @@ class BlastCache:
 		slot = hashlib.sha256(os.path.abspath(database).encode()).hexdigest()[:12]
 		self.slot = Path(root) / slot
 		self.directory = self.slot / (self.version or "")
+		self.group = hashlib.sha256("\n".join([slot, self.version or ""] + settings).encode()).hexdigest()[:16]
 
 	@property
 	def usable(self) -> bool:
@@ -66,15 +67,7 @@ class BlastCache:
 		if stored < depth:
 			return None
 		self._touch(path)
-		subjects: list[str] = []
-		kept = []
-		for row in rows:
-			if row[0] not in subjects:
-				if len(subjects) == depth:
-					break
-				subjects.append(row[0])
-			kept.append(row)
-		return kept
+		return cut(rows, depth)
 
 	def put(self, sequence: str, depth: int, rows: list[tuple[str, float, float, str]]) -> None:
 		if not self.usable:
@@ -100,6 +93,18 @@ class BlastCache:
 			os.utime(path, (time.time(), path.stat().st_mtime))
 		except OSError:
 			pass
+
+
+def cut(rows: list, depth: int) -> list:
+	subjects: list[str] = []
+	kept = []
+	for row in rows:
+		if row[0] not in subjects:
+			if len(subjects) == depth:
+				break
+			subjects.append(row[0])
+		kept.append(row)
+	return kept
 
 
 def entries(root: Path) -> list[Path]:

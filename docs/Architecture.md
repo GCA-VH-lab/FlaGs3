@@ -1243,6 +1243,73 @@ until its turn. A stored time more than `MAX_BACKLOG_SECONDS` ahead is taken
 for stale and cut. IPG lookups go through Biopython's own pacing and are not
 shared; they are bounded by the three network slots instead.
 
+### Waiting BlastP searches are answered by one pass
+
+Measured on the lab server (6 threads, `blastp-fast`, 50 hits a protein): one
+pass over RefSeq Select took 21 s for one protein, 26 s for five and 60 s for
+twenty; over the whole of RefSeq 3 min 17 s, 4 min 3 s and 6 min 57 s. With
+the standard task twenty proteins took 14 min 42 s on RefSeq Select against
+1 min 16 s for one, which is no better than searching them in turn. So when
+several runs wait for the slot with fast searches, the first to get it
+should search for all of them; and since every finished search is in the
+cache, the others need no result passed to them, only to look there.
+
+`blast.Waiting` is a directory per kind of search,
+`<FLAGS3_SLOTS>/blast/<group>/`, where the group (`BlastCache.group`) hashes
+the database, its stamp and the settings that also key the cache, so that
+only searches whose answers are interchangeable meet. It holds two sorts of
+file, both `slots.Ticket`s, that is, locked by their owner for as long as
+they mean anything and ignored and removed once the owner is gone:
+
+- a request, written by a run when it starts to wait, with the depth it
+  needs and its uncached sequences;
+- a serving list, written by a run for the duration of its pass, with the
+  cache keys of everything in that pass.
+
+The stage and the slot code meet in one small interface. `Stage.claim`
+returns an object or nothing; `Blast.claim` returns a `blast.Claim` for a
+local search with a usable cache. `Slots.take` asks it three things while it
+waits: `settled()`, whether every sequence is in the cache at the depth
+wanted, in which case `take` returns without a slot (a `Held` of no kind),
+the stage runs and reads its hits; `parked()`, whether all it lacks is on a
+live serving list, in which case it gives up its place in the queue so that
+it does not take a slot it has no use for nor hold up those behind it, and
+queues again at the back if that pass dies; and `wait()`, called once when
+it first has to wait, which posts the request. `take` closes the claim on
+the way out, so a run that gets a slot withdraws its request before it
+searches. `settled()` is asked before anything else, which is also what lets
+a cached search of any task through without a slot.
+
+`LocalBlast.search_batch`, when it has a `Waiting`, adds to its own missing
+sequences those of the live requests that are neither cached at the depth
+their owner wants nor on a serving list, oldest request first, until
+`COMBINED_LIMIT` (50) proteins are in the pass; runs with `-max_target_seqs`
+at the deepest depth among them; posts the serving list before and drops it
+after; and stores every result at that depth. Its own hits are cut back to
+its own depth with the same rule the cache uses when it serves a shallower
+request (`blastcache.cut`). A request left partly unanswered by the limit
+stays, and its owner or the next pass takes the rest.
+
+Two runs can hold the two moderate slots at the same moment, and neither
+must search what the other has taken. Choosing what goes into a pass and
+posting the serving list is therefore done under one lock per group
+(`Waiting.gate`, a blocking `flock` held for those few file reads), so the
+second run sees the list of the first. A run can also get its slot in the
+instant after another run has put its proteins on a list; it then leaves
+them out of its own pass, which may be empty, and waits for them to appear
+in the cache, searching them itself only if that list dies first
+(`LocalBlast._combined`).
+
+It is on with `FLAGS3_SLOTS` when the cache is usable, the tools-table row
+reports the query (`qseqid`) and the task is in `COMBINED_TASKS`
+(`blastp-fast`). The stage builds its searcher and fetches the sequences of
+accession queries once, in `claim` or in `run`, whichever comes first
+(`Blast._prepared`), so the sequences are known before the wait and are not
+fetched twice; the thread count is set again in `run`, when the slot's
+cores are known. A handler in the tools table in place of `blastp` was
+considered and dropped: the stage holds the slot before it calls the tool,
+so a replacement command never sees more than one search waiting.
+
 ### The blastp task
 
 `-bt/--blast_task` appends `-task` to the local `blastp` call, like `-bx`

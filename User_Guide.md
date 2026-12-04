@@ -464,6 +464,16 @@ network	3	0
 
 A kind that is not in the file keeps its default.
 
+Local BlastP searches of runs that share the directory help each other. A
+search whose answer is already in the cache takes no slot at all. And with
+`-bt blastp-fast`, the run that gets the slot searches in the same pass for
+the proteins of the runs waiting behind it, up to 50 proteins a pass, and
+those runs take their hits from the cache without searching (`>> blast:
+answered by another run after 41.0 s`). One pass over a database costs
+little more for twenty proteins than for one with that task; with the
+standard task each protein costs nearly a full search, so those are not
+combined and take turns. This needs the cache: `--no_cache` searches alone.
+
 Requests to NCBI, ENA and MGnify are paced across all runs that share the
 directory, so several runs together stay within the request rate one run
 would keep. The waiting time of every stage is in its `status.tsv`

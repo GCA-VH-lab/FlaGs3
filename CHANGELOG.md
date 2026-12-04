@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.16.0
+
+- With `FLAGS3_SLOTS`, a local BlastP search that is already in the cache
+  takes no slot, and `blastp-fast` searches of runs waiting for a slot are
+  answered by one pass: the run that gets the slot searches for up to 50
+  proteins of the runs behind it, and they read their hits from the cache.
+
 ## 3.15.0
 
 - `FLAGS3_SLOTS` has a fourth kind of slot, moderate, between heavy and

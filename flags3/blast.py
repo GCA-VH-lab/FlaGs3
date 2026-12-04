@@ -29,6 +29,26 @@ DB_ALIASES = {
 	"remote": {"refseq_select": "refseq_select_prot", "refseq_protein": "refseq_protein", "genbank": "nr", "nr": "nr", "swissprot": "swissprot"},
 	"local": {"refseq_select": "refseq_select_protein", "refseq_protein": "refseq_protein", "genbank": "nr", "nr": "nr", "swissprot": "swissprot"},
 }
+LARGE_DATABASE_BYTES = 50 * 10 ** 9
+SEQUENCES = ".psq"
+
+
+def database_bytes(database: str) -> int:
+	base = Path(DB_ALIASES["local"].get(database, database))
+	if str(base.parent) != ".":
+		folders = [base.parent]
+	else:
+		folders = [Path(folder) for folder in os.environ.get("BLASTDB", "").split(os.pathsep) if folder]
+	total = 0
+	for folder in folders:
+		if folder.is_dir():
+			total += sum(path.stat().st_size for path in folder.iterdir()
+				if path.name == base.name + SEQUENCES or (path.name.startswith(base.name + ".") and path.name.endswith(SEQUENCES)))
+	return total
+
+
+def large(database: str) -> bool:
+	return database_bytes(database) > LARGE_DATABASE_BYTES
 
 
 class BlastError(RuntimeError):

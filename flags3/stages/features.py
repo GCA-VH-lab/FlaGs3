@@ -31,7 +31,7 @@ class Features(Stage):
 		return config.flag("tmhmm") or config.flag("signalp")
 
 	def slot_for(self, config):
-		return slots.HEAVY if config.flag("local_tmhmm") or config.flag("local_signalp") else None
+		return slots.MODERATE if config.flag("local_tmhmm") or config.flag("local_signalp") else None
 
 	def run(self, run, config, out: Path) -> None:
 		if not self.wanted(config):

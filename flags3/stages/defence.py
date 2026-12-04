@@ -89,7 +89,7 @@ READERS = {"defensefinder": read_defensefinder, "padloc": read_padloc}
 
 
 class Defence(Stage):
-	slot = slots.HEAVY
+	slot = slots.MODERATE
 	name = "defence"
 	requires = ("extract",)
 	optional = True

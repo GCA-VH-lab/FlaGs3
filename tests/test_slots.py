@@ -7,7 +7,8 @@ import pytest
 
 from flags3 import net, slots
 from flags3.run import RunDir, Status
-from flags3.slots import HEAVY, LIGHT, NETWORK, SharedRateLimiter, Slots
+from flags3 import blast
+from flags3.slots import HEAVY, LIGHT, MODERATE, NETWORK, SharedRateLimiter, Slots
 from flags3.stage import Runner, Stage
 from flags3.stages.blast import Blast
 from flags3.stages.cluster import Cluster
@@ -54,16 +55,17 @@ def _runner(tmp_path, shared, cpu=8):
 
 def test_kinds_counts_and_the_table(tmp_path):
 	shared = Slots(tmp_path / "s")
-	assert [(p.name, k, c) for p, k, c in shared.candidates(HEAVY)] == [("heavy.0.lock", HEAVY, 6)]
+	assert [(p.name, k, c) for p, k, c in shared.candidates(HEAVY)] == [("heavy.0.lock", HEAVY, 4)]
+	assert [(p.name, k, c) for p, k, c in shared.candidates(MODERATE)] == [("moderate.0.lock", MODERATE, 4), ("moderate.1.lock", MODERATE, 4)]
 	assert [(p.name, k, c) for p, k, c in shared.candidates(LIGHT)] == [
-		("light.0.lock", LIGHT, 1), ("light.1.lock", LIGHT, 1), ("heavy.0.lock", HEAVY, 6)]
+		("light.0.lock", LIGHT, 4), ("light.1.lock", LIGHT, 4), ("moderate.0.lock", MODERATE, 4), ("moderate.1.lock", MODERATE, 4)]
 	assert [p.name for p, _, _ in shared.candidates(NETWORK)] == ["network.0.lock", "network.1.lock", "network.2.lock"]
 	with pytest.raises(slots.SlotError):
 		shared.candidates("gpu")
-	(tmp_path / "s" / slots.TABLE).write_text("#kind\tslots\tcores\nheavy\t2\t12\nlight\t1\t2\n")
+	(tmp_path / "s" / slots.TABLE).write_text("#kind\tslots\tcores\nheavy\t2\t12\nlight\t1\t2\nmoderate\t1\t6\n")
 	tuned = Slots(tmp_path / "s")
-	assert tuned.kinds == {HEAVY: (2, 12), LIGHT: (1, 2), NETWORK: (3, 0)}
-	assert len(tuned.candidates(LIGHT)) == 3
+	assert tuned.kinds == {HEAVY: (2, 12), MODERATE: (1, 6), LIGHT: (1, 2), NETWORK: (3, 0)}
+	assert [(k, c) for _, k, c in tuned.candidates(LIGHT)] == [(LIGHT, 2), (MODERATE, 6)]
 	(tmp_path / "s" / slots.TABLE).write_text("heavy\tmany\t6\n")
 	with pytest.raises(slots.SlotError):
 		Slots(tmp_path / "s")
@@ -79,27 +81,30 @@ def test_from_environment(tmp_path, monkeypatch):
 	assert isinstance(limiter, SharedRateLimiter) and limiter.path == tmp_path / "made" / "pace.Downloader"
 
 
-def test_light_borrows_the_heavy_slot_and_heavy_waits_for_it(tmp_path):
+def test_light_borrows_a_moderate_slot_and_never_the_heavy_one(tmp_path):
 	shared = Slots(tmp_path / "s")
-	first, second, third = shared.take(LIGHT), shared.take(LIGHT), shared.take(LIGHT)
-	assert [(h.kind, h.cores, h.waited) for h in (first, second, third)] == [(LIGHT, 1, 0.0), (LIGHT, 1, 0.0), (HEAVY, 6, 0.0)]
+	held = [shared.take(LIGHT) for _ in range(4)]
+	assert [(h.kind, h.cores, h.waited) for h in held] == [(LIGHT, 4, 0.0), (LIGHT, 4, 0.0), (MODERATE, 4, 0.0), (MODERATE, 4, 0.0)]
+	heavy = shared.take(HEAVY)
+	assert heavy.kind == HEAVY and heavy.waited == 0.0
 	events = []
 	taken = []
-	thread = threading.Thread(target=lambda: taken.append(shared.take(HEAVY, lambda: events.append("waiting"))))
+	thread = threading.Thread(target=lambda: taken.append(shared.take(MODERATE, lambda: events.append("waiting"))))
 	thread.start()
 	time.sleep(0.3)
 	assert events == ["waiting"] and thread.is_alive()
-	first.release()
-	time.sleep(0.8)
+	heavy.release()
+	held[0].release()
+	time.sleep(0.6)
 	assert thread.is_alive()
-	third.release()
+	held[3].release()
 	thread.join(timeout=5)
-	assert not thread.is_alive() and taken[0].kind == HEAVY and taken[0].waited > 0.3
-	fourth = shared.take(LIGHT)
-	assert fourth.kind == LIGHT
-	for held in (second, fourth, taken[0]):
-		held.release()
-		held.release()
+	assert not thread.is_alive() and taken[0].kind == MODERATE and taken[0].waited > 0.3
+	fifth = shared.take(LIGHT)
+	assert fifth.kind == LIGHT
+	for h in (held[1], held[2], fifth, taken[0]):
+		h.release()
+		h.release()
 
 
 def test_two_processes_never_hold_one_slot_and_a_dead_holder_frees_it(tmp_path):
@@ -123,16 +128,18 @@ def test_two_processes_never_hold_one_slot_and_a_dead_holder_frees_it(tmp_path):
 
 
 def test_a_stage_runs_with_the_cores_of_its_slot(tmp_path):
+	(tmp_path / "s").mkdir()
+	(tmp_path / "s" / slots.TABLE).write_text("heavy\t1\t6\nmoderate\t2\t3\nlight\t2\t1\n")
 	shared = Slots(tmp_path / "s")
 	run, runner = _runner(tmp_path, shared)
-	for kind, cores in ((HEAVY, 6), (LIGHT, 1), (NETWORK, 8), (None, 8)):
+	for kind, cores in ((HEAVY, 6), (MODERATE, 3), (LIGHT, 1), (NETWORK, 8), (None, 8)):
 		probe = Probe(kind)
 		assert runner.execute(probe) and probe.seen == cores
 		status = run.status("probe")
 		assert status.state == Status.OK and ("waited" in status.values) == (kind is not None)
 	holding = [shared.take(LIGHT), shared.take(LIGHT)]
 	probe = Probe(LIGHT)
-	assert runner.execute(probe) and probe.seen == 6
+	assert runner.execute(probe) and probe.seen == 3
 	for held in holding:
 		held.release()
 	run, runner = _runner(tmp_path / "small", shared, cpu=2)
@@ -182,11 +189,34 @@ def test_each_stage_asks_for_its_kind(tmp_path):
 	run = RunDir(tmp_path / "out").create("test", "")
 	cfg = run.config()
 	assert Fetch().slot_for(cfg) == NETWORK
-	assert [s().slot_for(cfg) for s in (Genomad, Sismis, Defence)] == [HEAVY, HEAVY, HEAVY]
+	assert [s().slot_for(cfg) for s in (Genomad, Sismis, Defence)] == [HEAVY, MODERATE, MODERATE]
 	assert [s().slot_for(cfg) for s in (Cluster, PlasmidFinder)] == [LIGHT, LIGHT]
 	assert Blast().slot_for(cfg) is None and Tree().slot_for(cfg) == LIGHT and Features().slot_for(cfg) is None
 	cfg.update({"blast_mode": "local", "iqtree": True, "local_tmhmm": True})
-	assert Blast().slot_for(cfg) == HEAVY and Tree().slot_for(cfg) == HEAVY and Features().slot_for(cfg) == HEAVY
+	assert Blast().slot_for(cfg) == MODERATE and Tree().slot_for(cfg) == MODERATE and Features().slot_for(cfg) == MODERATE
+
+
+def test_blastp_is_heavy_only_on_a_large_database(tmp_path, monkeypatch):
+	import os
+	for name, size in (("small.psq", 10), ("big.00.psq", 30), ("big.01.psq", 30), ("big.pal", 500), ("bigger.psq", 500), ("big.00.pin", 500)):
+		with open(tmp_path / name, "wb") as handle:
+			handle.truncate(size)
+	assert blast.database_bytes(str(tmp_path / "small")) == 10 and blast.database_bytes(str(tmp_path / "big")) == 60
+	assert blast.database_bytes(str(tmp_path / "absent")) == 0 and blast.database_bytes("big") == 0
+	monkeypatch.setenv("BLASTDB", os.pathsep.join([str(tmp_path / "nowhere"), str(tmp_path)]))
+	assert blast.database_bytes("big") == 60
+	assert blast.LARGE_DATABASE_BYTES == 50 * 10 ** 9
+	monkeypatch.setattr(blast, "LARGE_DATABASE_BYTES", 50)
+	run = RunDir(tmp_path / "out").create("test", "")
+	cfg = run.config()
+	cfg.update({"blast_mode": "local", "blast_db": str(tmp_path / "big")})
+	assert Blast().slot_for(cfg) == HEAVY
+	cfg.update({"blast_db": str(tmp_path / "small")})
+	assert Blast().slot_for(cfg) == MODERATE
+	cfg.update({"blast_db": "big"})
+	assert Blast().slot_for(cfg) == HEAVY
+	cfg.update({"blast_mode": "remote"})
+	assert Blast().slot_for(cfg) is None
 
 
 def test_pacing_is_shared_between_limiters(tmp_path):
@@ -262,15 +292,15 @@ def test_the_ticket_of_a_dead_process_does_not_hold_the_queue(tmp_path):
 def test_a_borrower_does_not_overtake_the_waiting_owners_of_a_slot(tmp_path):
 	shared = Slots(tmp_path / "s")
 	lights = [shared.take(LIGHT), shared.take(LIGHT)]
-	heavy = shared.take(HEAVY)
+	moderates = [shared.take(MODERATE), shared.take(MODERATE)]
 	taken = []
 	borrowers = _queue_up(shared, LIGHT, ["light"], taken)
-	owners = _queue_up(shared, HEAVY, ["heavy"], taken, hold=0.4)
-	heavy.release()
+	owners = _queue_up(shared, MODERATE, ["moderate"], taken, hold=0.4)
+	moderates[0].release()
 	owners[0].join(timeout=10)
 	borrowers[0].join(timeout=10)
-	assert taken == ["heavy", "light"]
-	for held in lights:
+	assert taken == ["moderate", "light"]
+	for held in lights + moderates[1:]:
 		held.release()
 
 
@@ -281,7 +311,7 @@ def test_a_free_slot_is_taken_at_once_and_reported_as_no_wait(tmp_path):
 	assert held.waited == 0.0 and told == [] and held.kind == LIGHT
 	second = shared.take(LIGHT)
 	third = shared.take(LIGHT)
-	assert (second.kind, third.kind) == (LIGHT, HEAVY)
+	assert (second.kind, third.kind) == (LIGHT, MODERATE)
 	for h in (held, second, third):
 		h.release()
 

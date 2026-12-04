@@ -10,10 +10,11 @@ TABLE = "slots.tsv"
 QUEUE = "queue"
 TICKET = ".ticket"
 HEAVY = "heavy"
+MODERATE = "moderate"
 LIGHT = "light"
 NETWORK = "network"
-DEFAULTS = {HEAVY: (1, 6), LIGHT: (2, 1), NETWORK: (3, 0)}
-BORROWS = {LIGHT: (HEAVY,)}
+DEFAULTS = {HEAVY: (1, 4), MODERATE: (2, 4), LIGHT: (2, 4), NETWORK: (3, 0)}
+BORROWS = {LIGHT: (MODERATE,)}
 POLL_SECONDS = 0.1
 MAX_BACKLOG_SECONDS = 5.0
 

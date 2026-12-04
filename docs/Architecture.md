@@ -1175,19 +1175,36 @@ A slot is a file `<kind>.<n>.lock` in that directory, held by an exclusive
 `flock` on an open descriptor. The kernel drops such a lock when the process
 exits for any reason, so a killed run cannot leave a slot taken; this is why
 it is not a file whose existence means "taken", as the whole-run lock of 2.x
-was. There are three kinds, with defaults in `DEFAULTS` and overrides read
-from `slots.tsv`: `heavy` (1 slot, 6 cores), `light` (2 slots, 1 core) and
-`network` (3 slots, no core limit). A stage states its kind through
-`Stage.slot`, `light` unless it says otherwise, or through `slot_for(config)`
-when it depends on the options: `blast` is heavy for a local search and takes
-no slot for a remote one, `tree` is heavy only with IQ-TREE, `features` only
-when a predictor runs locally. `None` means the stage waits for nobody.
+was. There are four kinds, with defaults in `DEFAULTS` and overrides read
+from `slots.tsv`: `heavy` (1 slot, 4 cores), `moderate` (2 slots, 4 cores),
+`light` (2 slots, 4 cores) and `network` (3 slots, no core limit). A stage
+states its kind through `Stage.slot`, `light` unless it says otherwise, or
+through `slot_for(config)` when it depends on the options: `blast` takes no
+slot for a remote search, `tree` is moderate only with IQ-TREE, `features`
+only when a predictor runs locally. `None` means the stage waits for nobody.
+
+Heavy and moderate were one kind in 3.12.0. They were split because their
+stages differ by two orders of magnitude: on the lab server a standard
+`blastp` search of the whole of RefSeq (160 GB of sequence) took 7 to 25
+minutes for one protein, 1.1 to 1.7 s per residue, while DefenseFinder with
+PADLOC took one minute and Sismis 15 s, and those waited behind it. Heavy is
+now what takes many minutes: geNomad, and BlastP on a large database
+whatever the task, because every such search reads the whole database from
+the disk and two at once share the disk and gain nothing. "Large" is
+`blast.large`: more than `LARGE_DATABASE_BYTES` (50 GB) of `.psq` files,
+summed by `blast.database_bytes` over the volumes beside the database or,
+for a bare name, in the directories of `BLASTDB`. A database it cannot find
+counts as small. The threshold is a constant because the two databases it
+has to tell apart are 24 and 160 GB and nothing in between has been met.
+The heavy slot has fewer cores than the moderate ones together on purpose:
+the long searches are the user's choice and are partly waiting for the disk.
 
 `Slots.take` tries the candidate files in order with a non-blocking lock and
 sleeps `POLL_SECONDS` between rounds. The candidates of a kind are its own
-slots and then those of the kinds in `BORROWS`: a light stage may take the
-heavy slot. This is what keeps cores busy when only light work is queued, and
-it costs a heavy stage at most the remainder of one light stage. A single
+slots and then those of the kinds in `BORROWS`: a light stage may take a
+moderate slot. This is what keeps cores busy when only light work is queued,
+and it costs a moderate stage at most the remainder of one light stage.
+Nothing borrows the heavy slot, so the slow lane delays only itself. A single
 pool of core tokens was rejected: a stage needing six tokens can be starved
 indefinitely by stages needing one. Polling, not blocking, because a stage
 has several candidate files and a blocking lock can wait on only one.

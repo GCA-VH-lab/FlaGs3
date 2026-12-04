@@ -45,7 +45,9 @@ class Blast(Stage):
 		return bool(config.text("blast_input")) or config.flag("blast_inline")
 
 	def slot_for(self, config):
-		return slots.HEAVY if config.text("blast_mode", "remote") == "local" else None
+		if config.text("blast_mode", "remote") != "local":
+			return None
+		return slots.HEAVY if blast.large(config.text("blast_db", "refseq_select")) else slots.MODERATE
 
 	def run(self, run, config, out: Path) -> None:
 		queries = queries_of(run, config)

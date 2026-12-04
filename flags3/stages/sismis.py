@@ -9,7 +9,7 @@ CONTIG_COLUMNS = ("sequence_id", "seq_id", "contig", "scaffold", "record_id")
 
 
 class Sismis(WindowScan):
-	slot = slots.HEAVY
+	slot = slots.MODERATE
 	name = "sismis"
 	tool_name = "sismis"
 	report_file = "secretion.tsv"

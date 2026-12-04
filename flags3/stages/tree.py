@@ -25,7 +25,7 @@ class Tree(Stage):
 		return config.flag("tree") or config.flag("iqtree") or config.flag("tree_order")
 
 	def slot_for(self, config):
-		return slots.HEAVY if config.flag("iqtree") else slots.LIGHT
+		return slots.MODERATE if config.flag("iqtree") else slots.LIGHT
 
 	def run(self, run, config, out: Path) -> None:
 		tools = Tools.load(config.tools_table())

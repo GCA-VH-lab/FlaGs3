@@ -432,27 +432,37 @@ export FLAGS3_SLOTS=/var/lib/flags3/slots
 
 | kind | stages | default |
 |---|---|---|
-| heavy | local BlastP, geNomad, Sismis, DefenseFinder and PADLOC, IQ-TREE, local DeepTMHMM and SignalP | 1 at a time, 6 cores |
-| light | extraction, clustering, the tree, domains, nucleotide similarity, PlasmidFinder, report, figures | 2 at a time, 1 core each |
+| heavy | local BlastP on a database of more than 50 GB of sequence, geNomad | 1 at a time, 4 cores |
+| moderate | local BlastP on a smaller database, Sismis, DefenseFinder and PADLOC, IQ-TREE, local DeepTMHMM and SignalP | 2 at a time, 4 cores each |
+| light | extraction, clustering, the tree, domains, nucleotide similarity, PlasmidFinder, report, figures | 2 at a time, 4 cores each |
 | network | genome retrieval | 3 at a time |
 | none | remote BlastP, DeepTMHMM and SignalP on the BioLib servers | not limited |
 
 A stage waits until a slot of its kind is free, says so (`>> blast: waiting
 for a free heavy slot`), and then runs with that slot's cores, or with `-c`
-if that is smaller. A light stage also takes the heavy slot when both light
-slots are busy and the heavy one is idle, so a machine doing only light work
-is not left with idle cores, and a heavy stage that arrives waits only for
-that one light stage. With the defaults at most 8 cores are in use. Stages
-waiting for the same kind of slot are served in the order they came.
+if that is smaller. Stages waiting for the same kind of slot are served in
+the order they came. The heavy kind is for work that takes many minutes, so
+that a stage of a minute never waits behind it: a search of a large database
+reads all of it from the disk, and two of them at once only slow each other
+down. The size is that of the database's `.psq` files; it is found when the
+database is given with its directory or lies in a directory of `BLASTDB`. A
+light stage also takes a moderate slot when both light slots are busy and no
+moderate stage is waiting; nothing borrows the heavy slot. With every slot
+busy the defaults add up to 20 cores, which suits a machine of that size or
+a service that caps the total by other means; on a smaller machine give
+fewer in `slots.tsv`.
 
 To change the numbers, put a `slots.tsv` in that directory, one line per
 kind with the number of slots and the cores of each, separated by tabs:
 
 ```
-heavy	1	12
-light	4	1
+heavy	1	8
+moderate	1	4
+light	2	2
 network	3	0
 ```
+
+A kind that is not in the file keeps its default.
 
 Requests to NCBI, ENA and MGnify are paced across all runs that share the
 directory, so several runs together stay within the request rate one run

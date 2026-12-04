@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.15.0
+
+- `FLAGS3_SLOTS` has a fourth kind of slot, moderate, between heavy and
+  light. Heavy is now only geNomad and local BlastP on a database of more
+  than 50 GB; Sismis, DefenseFinder and PADLOC, IQ-TREE, local DeepTMHMM and
+  SignalP and BlastP on a smaller database are moderate, so a stage of a
+  minute no longer waits behind a search of half an hour. The defaults are
+  one heavy slot of 4 cores and two moderate and two light slots of 4 cores
+  each; a light stage borrows a moderate slot, nothing borrows the heavy
+  one. `slots.tsv` overrides the numbers as before.
+
 ## 3.14.0
 
 - With `FLAGS3_SLOTS`, stages waiting for the same kind of slot are served

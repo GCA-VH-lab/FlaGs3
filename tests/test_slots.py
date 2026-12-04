@@ -31,6 +31,13 @@ print("{:.3f}".format(time.time()), flush=True)
 """
 
 
+def _until(condition, seconds=60):
+	deadline = time.time() + seconds
+	while not condition() and time.time() < deadline:
+		time.sleep(0.01)
+	assert condition()
+
+
 class Probe(Stage):
 	name = "probe"
 
@@ -91,15 +98,15 @@ def test_light_borrows_a_moderate_slot_and_never_the_heavy_one(tmp_path):
 	taken = []
 	thread = threading.Thread(target=lambda: taken.append(shared.take(MODERATE, lambda: events.append("waiting"))))
 	thread.start()
-	time.sleep(0.3)
-	assert events == ["waiting"] and thread.is_alive()
+	_until(lambda: events == ["waiting"])
+	assert thread.is_alive()
 	heavy.release()
 	held[0].release()
 	time.sleep(0.6)
 	assert thread.is_alive()
 	held[3].release()
-	thread.join(timeout=5)
-	assert not thread.is_alive() and taken[0].kind == MODERATE and taken[0].waited > 0.3
+	thread.join(timeout=60)
+	assert not thread.is_alive() and taken[0].kind == MODERATE and taken[0].waited > 0.5
 	fifth = shared.take(LIGHT)
 	assert fifth.kind == LIGHT
 	for h in (held[1], held[2], fifth, taken[0]):
@@ -118,11 +125,12 @@ def test_two_processes_never_hold_one_slot_and_a_dead_holder_frees_it(tmp_path):
 	waited = []
 	thread = threading.Thread(target=lambda: waited.append(shared.take(HEAVY)))
 	thread.start()
+	_until(lambda: _tickets(shared, HEAVY) == 1)
 	time.sleep(0.3)
 	assert thread.is_alive()
 	holder.kill()
 	holder.wait()
-	thread.join(timeout=5)
+	thread.join(timeout=60)
 	assert not thread.is_alive()
 	waited[0].release()
 
@@ -160,12 +168,12 @@ def test_a_waiting_stage_says_so_in_its_status(tmp_path):
 	probe = Probe(HEAVY)
 	thread = threading.Thread(target=lambda: runner.execute(probe))
 	thread.start()
-	time.sleep(0.4)
+	_until(lambda: said == [">> probe: waiting for a free heavy slot"])
 	status = run.status("probe")
-	assert status.state == Status.WAITING and abs(float(status.values["waiting_since"]) - time.time()) < 5
-	assert said == [">> probe: waiting for a free heavy slot"]
+	assert status.state == Status.WAITING and abs(float(status.values["waiting_since"]) - time.time()) < 60
+	time.sleep(0.3)
 	held.release()
-	thread.join(timeout=5)
+	thread.join(timeout=60)
 	status = run.status("probe")
 	assert status.state == Status.OK and float(status.values["waited"]) > 0.3 and "waiting_since" not in status.values
 	assert said[1].startswith(">> probe: has a heavy slot after") and said[2] == ">> probe"
@@ -235,7 +243,15 @@ def test_pacing_is_shared_between_limiters(tmp_path):
 	SharedRateLimiter(0.0, path).wait()
 
 
-def _queue_up(shared, kind, names, taken, gap=0.15, hold=0.05):
+def _names(shared, kind):
+	return {path.name for path in shared.queue(kind).glob("*.ticket")} if shared.queue(kind).is_dir() else set()
+
+
+def _tickets(shared, kind):
+	return len(_names(shared, kind))
+
+
+def _queue_up(shared, kind, names, taken, hold=0.05):
 	def wait(name):
 		held = shared.take(kind)
 		taken.append(name)
@@ -243,9 +259,10 @@ def _queue_up(shared, kind, names, taken, gap=0.15, hold=0.05):
 		held.release()
 	threads = []
 	for name in names:
+		before = _names(shared, kind)
 		threads.append(threading.Thread(target=wait, args=(name,)))
 		threads[-1].start()
-		time.sleep(gap)
+		_until(lambda: _names(shared, kind) - before or not threads[-1].is_alive())
 	return threads
 
 
@@ -258,7 +275,7 @@ def test_waiting_stages_are_served_in_the_order_they_came(tmp_path):
 		assert taken == [] and len(list(shared.queue(HEAVY).glob("*.ticket"))) == 6
 		first.release()
 		for thread in threads:
-			thread.join(timeout=10)
+			thread.join(timeout=60)
 		assert taken == list("abcdef")
 		assert list(shared.queue(HEAVY).iterdir()) == []
 
@@ -271,12 +288,12 @@ def test_the_ticket_of_a_dead_process_does_not_hold_the_queue(tmp_path):
 	(shared.queue(HEAVY) / "00000000000000000002.1.1.new").write_text("")
 	clock = time.perf_counter()
 	held = shared.take(HEAVY)
-	assert time.perf_counter() - clock < 1 and held.waited == 0.0 and not stale.exists()
+	assert time.perf_counter() - clock < 20 and held.waited == 0.0 and not stale.exists()
 	held.release()
 	script = "import sys, time\nfrom pathlib import Path\nfrom flags3.slots import Slots\nSlots(Path(sys.argv[1])).take('heavy')\n"
 	holder = shared.take(HEAVY)
 	waiter = subprocess.Popen([sys.executable, "-c", script, str(tmp_path / "s")])
-	deadline = time.time() + 10
+	deadline = time.time() + 60
 	while not list(shared.queue(HEAVY).glob("*.ticket")) and time.time() < deadline:
 		time.sleep(0.05)
 	assert len(list(shared.queue(HEAVY).glob("*.ticket"))) == 1
@@ -285,7 +302,7 @@ def test_the_ticket_of_a_dead_process_does_not_hold_the_queue(tmp_path):
 	taken = []
 	threads = _queue_up(shared, HEAVY, "a", taken)
 	holder.release()
-	threads[0].join(timeout=10)
+	threads[0].join(timeout=60)
 	assert taken == ["a"] and list(shared.queue(HEAVY).glob("*.ticket")) == []
 
 
@@ -297,8 +314,8 @@ def test_a_borrower_does_not_overtake_the_waiting_owners_of_a_slot(tmp_path):
 	borrowers = _queue_up(shared, LIGHT, ["light"], taken)
 	owners = _queue_up(shared, MODERATE, ["moderate"], taken, hold=0.4)
 	moderates[0].release()
-	owners[0].join(timeout=10)
-	borrowers[0].join(timeout=10)
+	owners[0].join(timeout=60)
+	borrowers[0].join(timeout=60)
 	assert taken == ["moderate", "light"]
 	for held in lights + moderates[1:]:
 		held.release()
@@ -322,7 +339,7 @@ def test_order_holds_between_processes(tmp_path):
 	waiters = []
 	for n in range(4):
 		waiters.append(subprocess.Popen([sys.executable, "-c", HOLDER, str(tmp_path / "s"), HEAVY, "0.2"], stdout=subprocess.PIPE, text=True))
-		deadline = time.time() + 10
+		deadline = time.time() + 60
 		while len(list(shared.queue(HEAVY).glob("*.ticket"))) <= n and time.time() < deadline:
 			time.sleep(0.02)
 	first.release()

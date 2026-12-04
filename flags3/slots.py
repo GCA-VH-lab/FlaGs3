@@ -16,6 +16,7 @@ NETWORK = "network"
 DEFAULTS = {HEAVY: (1, 4), MODERATE: (2, 4), LIGHT: (2, 4), NETWORK: (3, 0)}
 BORROWS = {LIGHT: (MODERATE,)}
 POLL_SECONDS = 0.1
+GRACE_LOOKS = 1
 MAX_BACKLOG_SECONDS = 5.0
 
 
@@ -138,6 +139,7 @@ class Slots:
 		candidates = self.candidates(kind)
 		started = time.perf_counter()
 		told = False
+		looks = 0
 		ticket = None
 		try:
 			while True:
@@ -155,7 +157,8 @@ class Slots:
 				if held:
 					held.waited = time.perf_counter() - started if told else 0.0
 					return held
-				if not told:
+				looks += 1
+				if not told and looks > GRACE_LOOKS:
 					told = True
 					if claim is not None:
 						claim.wait()

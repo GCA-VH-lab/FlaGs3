@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.16.1
+
+- With `FLAGS3_SLOTS`, a stage that finds a free slot at its second look,
+  a tenth of a second after the first, is no longer reported as having
+  waited. This happened when two runs started in the same instant.
+
 ## 3.16.0
 
 - With `FLAGS3_SLOTS`, a local BlastP search that is already in the cache

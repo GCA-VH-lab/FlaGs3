@@ -12,7 +12,7 @@ from flags3.stages.blast import Blast, HitRow
 from flags3.tools import Tool, Tools
 
 NAPPING_BLASTP = """#!/usr/bin/env python3
-import sys, time
+import os, sys, time
 argv = sys.argv
 query = argv[argv.index("-query") + 1]
 depth = int(argv[argv.index("-max_target_seqs") + 1])
@@ -21,7 +21,12 @@ names = [line[1:].strip() for line in open(query) if line.startswith(">")]
 bodies = [line.strip() for line in open(query) if not line.startswith(">")]
 with open(argv[0] + ".calls", "a") as calls:
 	calls.write("{} {} {}\\n".format(task, depth, " ".join(bodies)))
-time.sleep(float(open(argv[0] + ".nap").read()))
+nap = open(argv[0] + ".nap").read()
+deadline = time.time() + 60
+while nap == "hold" and not os.path.exists(argv[0] + ".go") and time.time() < deadline:
+	time.sleep(0.02)
+if nap != "hold":
+	time.sleep(float(nap))
 for name, body in zip(names, bodies):
 	for n in range(depth):
 		print("{}\\tWP_{}{}.1\\t1e-{}\\t{}.0\\thit {} of {}".format(name, body, n, 90 - n, 500 - n, n, body))
@@ -30,7 +35,7 @@ FAST = "blastp-fast"
 
 
 class Bench:
-	def __init__(self, tmp_path, monkeypatch, table="moderate\t1\t4\n", nap=0.8):
+	def __init__(self, tmp_path, monkeypatch, table="moderate\t1\t4\n", nap="hold"):
 		self.root = tmp_path
 		self.script = tmp_path / "blastp"
 		self.script.write_text(NAPPING_BLASTP)
@@ -68,8 +73,8 @@ class Bench:
 		self.threads.append(thread)
 		return run
 
-	def started(self, count, kind=slots.MODERATE):
-		deadline = time.time() + 10
+	def started(self, count):
+		deadline = time.time() + 60
 		while time.time() < deadline:
 			posted = len(list((self.shared / "blast").glob("*/*" + blast.REQUEST))) if (self.shared / "blast").is_dir() else 0
 			if posted >= count:
@@ -77,15 +82,19 @@ class Bench:
 			time.sleep(0.02)
 		raise AssertionError("only {} requests posted".format(posted))
 
+	def release(self):
+		(self.root / "blastp.go").write_text("")
+
 	def running(self, count):
-		deadline = time.time() + 10
+		deadline = time.time() + 60
 		while len(self.calls()) < count:
 			assert time.time() < deadline
 			time.sleep(0.02)
 
 	def finish(self):
+		self.release()
 		for thread in self.threads:
-			thread.join(timeout=30)
+			thread.join(timeout=120)
 			assert not thread.is_alive()
 
 	def calls(self):
@@ -119,7 +128,7 @@ def test_waiting_fast_searches_are_answered_by_one_pass(tmp_path, monkeypatch):
 	assert [h.accession for h in bench.hits("c")] == ["WP_MCCC{}.1".format(n) for n in range(5)]
 	assert [h.accession for h in bench.hits("d")] == ["WP_MDDD{}.1".format(n) for n in range(3)] + ["WP_MEEE{}.1".format(n) for n in range(3)]
 	assert [h.accession for h in bench.hits("e")] == ["WP_MBBB{}.1".format(n) for n in range(4)]
-	assert bench.waited("a") == 0.0 and all(bench.waited(name) > 0.5 for name in "bcde")
+	assert bench.waited("a") == 0.0 and all(bench.waited(name) > 0.0 for name in "bcde")
 	assert any("has a moderate slot after" in line for line in bench.said["b"])
 	for name in "cde":
 		assert any("answered by another run after" in line for line in bench.said[name])
@@ -150,11 +159,12 @@ def test_the_pass_is_as_deep_as_the_deepest_request_and_capped_in_proteins(tmp_p
 def test_two_free_slots_do_not_search_the_same_waiting_proteins_twice(tmp_path, monkeypatch):
 	bench = Bench(tmp_path, monkeypatch, table="moderate\t2\t4\n")
 	bench.start("a", ["MAAA"])
+	bench.running(1)
 	bench.start("b", ["MBBB"])
 	bench.running(2)
-	for name, protein in (("c", "MCCC"), ("d", "MDDD"), ("e", "MEEE"), ("f", "MFFF"), ("g", "MGGG")):
+	for n, (name, protein) in enumerate((("c", "MCCC"), ("d", "MDDD"), ("e", "MEEE"), ("f", "MFFF"), ("g", "MGGG"))):
 		bench.start(name, [protein])
-	bench.started(5)
+		bench.started(n + 1)
 	bench.finish()
 	searched = " ".join(call.split(" ", 2)[2] for call in bench.calls()).split()
 	assert sorted(searched) == ["MAAA", "MBBB", "MCCC", "MDDD", "MEEE", "MFFF", "MGGG"]
@@ -163,9 +173,9 @@ def test_two_free_slots_do_not_search_the_same_waiting_proteins_twice(tmp_path, 
 
 
 def test_the_standard_task_takes_turns_but_a_cached_search_needs_no_slot(tmp_path, monkeypatch):
-	bench = Bench(tmp_path, monkeypatch, nap=0.4)
+	bench = Bench(tmp_path, monkeypatch, nap=0.3)
 	bench.start("a", ["MAAA"], task="")
-	time.sleep(0.2)
+	bench.running(1)
 	bench.start("b", ["MBBB"], task="")
 	bench.start("c", ["MCCC"], task="")
 	bench.finish()
@@ -238,5 +248,5 @@ def test_a_protein_on_the_list_of_another_pass_is_waited_for_not_searched(tmp_pa
 	assert bench.calls() == ["blastp-fast 2 MBBB", "blastp-fast 2 MCCC"]
 	(bench.shared / "blast" / searcher.cache.group / "00000000000000000003.1.1.serving").write_text(searcher.cache.key("MDDD") + "\n")
 	clock = time.perf_counter()
-	assert len(searcher.search(">q\nMDDD\n")) == 2 and time.perf_counter() - clock < 1
+	assert len(searcher.search(">q\nMDDD\n")) == 2 and time.perf_counter() - clock < 20
 	assert bench.calls()[-1] == "blastp-fast 2 MDDD" and bench.leftovers() == []

@@ -1207,7 +1207,11 @@ and it costs a moderate stage at most the remainder of one light stage.
 Nothing borrows the heavy slot, so the slow lane delays only itself. A single
 pool of core tokens was rejected: a stage needing six tokens can be starved
 indefinitely by stages needing one. Polling, not blocking, because a stage
-has several candidate files and a blocking lock can wait on only one.
+has several candidate files and a blocking lock can wait on only one. A
+stage counts as waiting, with all that follows from it (the report, the
+status, a posted request), only after `GRACE_LOOKS` failed looks: two runs
+started in the same instant are each other's predecessor in the queue for
+one look although a slot is free for each.
 
 The waiting are served in the order they came. 3.12.0 had no order, on the
 argument that a queue is shared state that must survive crashes; on the lab
